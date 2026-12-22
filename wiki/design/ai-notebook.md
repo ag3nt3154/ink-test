@@ -42,3 +42,12 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
 - App logic: note placement, picture scale.
 - GitHub Mac: the app asks a demo server, shows the notes, and still has them after a restart.
 - By hand: Pencil feel, a real Claude Code answer, the iPad to PC connection.
+
+## Results
+
+- 2026-12-22: real Claude Code answers work through the server. Two sample pages (font
+  text, 1588 x 2245) took about 7 seconds each. The boxes were on the correct lines, at
+  most about 55 pixels off. A page that asked Claude to read a PC file was refused.
+- The `claude` command has its own sign-in, separate from the desktop app. If Ask fails
+  with "OAuth session expired", run `claude auth login`.
+- Not checked yet: real handwriting and the iPad to PC connection.
