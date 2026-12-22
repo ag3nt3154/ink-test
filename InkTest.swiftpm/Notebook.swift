@@ -1,0 +1,275 @@
+import PencilKit
+
+/// Owns the pages, saves them, and sends them to the PC.
+@MainActor
+final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
+    let canvas = InkCanvasView()
+    @Published private(set) var pages: [Page] = []
+    @Published private(set) var index = 0
+    @Published private(set) var asking = false
+    @Published private(set) var picking = false
+    @Published private(set) var status = "Saved"
+    @Published var message: String?
+    @Published var editing: AINote?
+    @Published var needsConnection = false
+    var connection = Connection.load()
+
+    private let folder = URL.documentsDirectory
+    private var indexURL: URL { folder.appending(path: "notebook.json") }
+    private var pendingSave: Task<Void, Never>?
+
+    override init() {
+        super.init()
+        loadPages()
+        showPage(0)
+        canvas.delegate = self
+        canvas.notesLayer.onMove = { [weak self] id, point in
+            self?.changeNote(id) { $0.x = point.x; $0.y = point.y }
+        }
+        canvas.notesLayer.onTap = { [weak self] id in
+            guard let self else { return }
+            editing = pages[index].notes.first { $0.id == id }
+        }
+        #if targetEnvironment(simulator)
+        runTestArguments()
+        #endif
+    }
+
+    // MARK: Pages
+
+    func showPage(_ newIndex: Int) {
+        guard pages.indices.contains(newIndex) else { return }
+        saveNow()
+        cancelPicking()
+        index = newIndex
+        canvas.drawing = loadInk(pages[index].id)
+        // Undo must not bring ink from a different page onto this one.
+        canvas.undoManager?.removeAllActions()
+        canvas.notesLayer.show(pages[index].notes)
+    }
+
+    func addPage() {
+        pages.insert(Page(), at: index + 1)
+        savePages()
+        showPage(index + 1)
+    }
+
+    func deletePage() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        let old = pages[index]
+        var rest = pages
+        rest.remove(at: index)
+        if rest.isEmpty { rest = [Page()] }
+        index = min(index, rest.count - 1)
+        pages = rest
+        savePages()
+        try? FileManager.default.removeItem(at: inkURL(old.id))
+        showPage(index)
+    }
+
+    // MARK: Notes
+
+    func changeNote(_ id: UUID, _ change: (inout AINote) -> Void) {
+        guard let i = pages[index].notes.firstIndex(where: { $0.id == id }) else { return }
+        change(&pages[index].notes[i])
+        notesChanged()
+    }
+
+    func deleteNote(_ id: UUID) {
+        pages[index].notes.removeAll { $0.id == id }
+        notesChanged()
+    }
+
+    private func notesChanged() {
+        savePages()
+        canvas.notesLayer.show(pages[index].notes)
+    }
+
+    // MARK: Ask
+
+    func pickArea() {
+        guard ready() else { return }
+        picking = true
+        canvas.pickArea { [weak self] area in
+            self?.picking = false
+            self?.ask(area: area)
+        }
+    }
+
+    func cancelPicking() {
+        picking = false
+        canvas.cancelPicking()
+    }
+
+    func ask(area: CGRect? = nil) {
+        guard ready() else { return }
+        let page = pages[index]
+        let area = (area ?? PageGeometry.rect).insetBy(dx: -12, dy: -12)
+            .intersection(PageGeometry.rect).integral
+        guard canvas.drawing.strokes.contains(where: { $0.renderBounds.intersects(area) }) else {
+            message = "There is no ink here. Write something first."
+            return
+        }
+        let scale = PictureScale.best(for: area.size)
+        let png = PageRenderer.png(drawing: canvas.drawing, notes: page.notes, area: area, scale: scale)
+        let client = connection.client
+        asking = true
+        Task {
+            defer { asking = false }
+            do {
+                let answers = try await client.ask(png: png)
+                add(answers, to: page.id, area: area, scale: scale)
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    private func ready() -> Bool {
+        if !connection.isComplete { needsConnection = true }
+        return connection.isComplete && !asking
+    }
+
+    /// The user can write or change the page while the PC works, so this reads the page again.
+    private func add(_ answers: [PCClient.Answer], to id: UUID, area: CGRect, scale: Double) {
+        guard let i = pages.firstIndex(where: { $0.id == id }) else { return }
+        let ink = i == index ? canvas.drawing : loadInk(id)
+        var obstacles = ink.strokes.map(\.renderBounds) + pages[i].notes.map(\.frame)
+        for answer in answers where !answer.text.isEmpty {
+            let anchor = PictureScale.pageRect(box: answer.box, area: area, scale: scale) ?? area
+            let point = NotePlacer.place(
+                size: NoteStyle.size(of: answer.text), near: anchor, avoiding: obstacles
+            )
+            let note = AINote(text: answer.text, x: point.x, y: point.y)
+            pages[i].notes.append(note)
+            obstacles.append(note.frame)
+        }
+        savePages()
+        if i == index { canvas.notesLayer.show(pages[i].notes) }
+    }
+
+    // MARK: Files
+
+    func exportPDF() -> URL? {
+        saveNow()
+        let url = FileManager.default.temporaryDirectory.appending(path: "Notebook.pdf")
+        do {
+            try PageRenderer.pdf(pages: pages.map { (loadInk($0.id), $0.notes) }, to: url)
+            return url
+        } catch {
+            message = "The PDF export failed: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        pendingSave?.cancel()
+        status = "Not saved"
+        pendingSave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
+    }
+
+    func saveNow() {
+        // No pending save means that the file already matches the canvas.
+        guard pendingSave != nil else { return }
+        pendingSave?.cancel()
+        pendingSave = nil
+        write(canvas.drawing.dataRepresentation(), to: inkURL(pages[index].id))
+    }
+
+    private func savePages() {
+        do {
+            write(try JSONEncoder().encode(pages), to: indexURL)
+        } catch {
+            message = "The app could not save: \(error.localizedDescription)"
+        }
+    }
+
+    private func write(_ data: Data, to url: URL) {
+        do {
+            try data.write(to: url, options: .atomic)
+            status = "Saved"
+        } catch {
+            status = "Not saved"
+            message = "The app could not save: \(error.localizedDescription)"
+        }
+    }
+
+    private func inkURL(_ id: UUID) -> URL {
+        folder.appending(path: "ink-\(id.uuidString).pkdrawing")
+    }
+
+    private func loadPages() {
+        if FileManager.default.fileExists(atPath: indexURL.path) {
+            do {
+                pages = try JSONDecoder().decode([Page].self, from: Data(contentsOf: indexURL))
+            } catch {
+                keepBadFile(indexURL)
+                pages = pagesFromInkFiles()
+            }
+        }
+        if pages.isEmpty {
+            pages = [Page()]
+            savePages()
+        }
+    }
+
+    /// If the page list is damaged, the ink files can still give the pages back.
+    private func pagesFromInkFiles() -> [Page] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "pkdrawing" }.compactMap { file in
+            UUID(uuidString: String(file.deletingPathExtension().lastPathComponent.dropFirst(4)))
+        }.map { Page(id: $0) }
+    }
+
+    private func loadInk(_ id: UUID) -> PKDrawing {
+        let url = inkURL(id)
+        guard FileManager.default.fileExists(atPath: url.path) else { return PKDrawing() }
+        do {
+            return try PKDrawing(data: Data(contentsOf: url))
+        } catch {
+            keepBadFile(url)
+            return PKDrawing()
+        }
+    }
+
+    /// Moves an unreadable file away, so that the next save does not destroy it.
+    private func keepBadFile(_ url: URL) {
+        let backup = url.appendingPathExtension("bad-\(Int(Date().timeIntervalSince1970))")
+        try? FileManager.default.moveItem(at: url, to: backup)
+        message = "The app could not read \(url.lastPathComponent). It kept a copy of the file."
+    }
+}
+
+#if targetEnvironment(simulator)
+extension Notebook {
+    /// The GitHub Mac has no Pencil, so the automatic test adds ink and asks from here.
+    private func runTestArguments() {
+        guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
+        let strokes = [150.0, 400.0, 1000.0].map { top in
+            let points = (0..<120).map { i in
+                PKStrokePoint(
+                    location: CGPoint(x: 100 + Double(i) * 4, y: top + 30 * sin(Double(i) / 4)),
+                    timeOffset: Double(i) / 120, size: CGSize(width: 5, height: 5),
+                    opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2
+                )
+            }
+            return PKStroke(
+                ink: PKInk(.pen, color: .black),
+                path: PKStrokePath(controlPoints: points, creationDate: Date())
+            )
+        }
+        canvas.drawing = PKDrawing(strokes: strokes)
+        canvasViewDrawingDidChange(canvas)
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            ask()
+        }
+    }
+}
+#endif

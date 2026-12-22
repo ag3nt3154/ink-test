@@ -13,8 +13,8 @@ let package = Package(
             name: "InkTest",
             targets: ["AppModule"],
             bundleIdentifier: "com.example.inktest",
-            displayVersion: "0.1",
-            bundleVersion: "1",
+            displayVersion: "0.2",
+            bundleVersion: "2",
             appIcon: .placeholder(icon: .pencil),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [
@@ -25,6 +25,16 @@ let package = Package(
                 .landscapeRight,
                 .landscapeLeft,
                 .portraitUpsideDown
+            ],
+            capabilities: [
+                .outgoingNetworkConnections(),
+                .localNetwork(
+                    purposeString: "The app sends pages to your PC when you tap Ask.",
+                    bonjourServiceTypes: []
+                ),
+                .appTransportSecurity(
+                    configuration: .init(allowsLocalNetworking: true)
+                )
             ]
         )
     ],

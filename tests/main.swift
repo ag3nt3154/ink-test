@@ -1,0 +1,50 @@
+// Runs on the GitHub Mac: swiftc InkTest.swiftpm/PageGeometry.swift tests/main.swift
+import CoreGraphics
+import Foundation
+
+var failures = 0
+func check(_ ok: Bool, _ name: String) {
+    print(ok ? "ok    \(name)" : "FAIL  \(name)")
+    if !ok { failures += 1 }
+}
+
+let size = CGSize(width: 200, height: 60)
+func placed(_ anchor: CGRect, _ obstacles: [CGRect]) -> CGRect {
+    CGRect(origin: NotePlacer.place(size: size, near: anchor, avoiding: obstacles), size: size)
+}
+
+// Note placement
+let ink = CGRect(x: 100, y: 200, width: 400, height: 80)
+let near = placed(ink, [ink])
+check(!near.intersects(ink), "note does not cover the ink")
+check(near.insetBy(dx: -40, dy: -40).intersects(ink), "note is near the ink")
+check(near.minY >= ink.minY, "note is not above the ink when there is space below")
+
+let second = placed(ink, [ink, near])
+check(!second.intersects(ink) && !second.intersects(near), "second note covers nothing")
+
+let bottom = CGRect(x: 100, y: 1380, width: 800, height: 60)
+let raised = placed(bottom, [bottom])
+check(PageGeometry.rect.contains(raised) && !raised.intersects(bottom), "note at the page end stays on the page")
+
+let full = placed(ink, [PageGeometry.rect])
+check(PageGeometry.rect.contains(full), "note on a full page is still on the page")
+
+// Picture scale
+let pageScale = PictureScale.best(for: PageGeometry.size)
+check(PictureScale.fits(PageGeometry.size, pageScale) && pageScale > 1.4, "full page is sharp and inside the limits")
+check(PictureScale.best(for: CGSize(width: 200, height: 100)) == 3, "small area uses the largest scale")
+let wide = CGSize(width: 1024, height: 40)
+check(PictureScale.fits(wide, PictureScale.best(for: wide)), "wide area is inside the limits")
+
+// Picture pixels to page points
+let area = CGRect(x: 100, y: 200, width: 300, height: 300)
+let moved = PictureScale.pageRect(box: [20, 40, 220, 240], area: area, scale: 2)
+check(moved == CGRect(x: 110, y: 220, width: 100, height: 100), "box moves to the page")
+check(PictureScale.pageRect(box: [0, 0, 9999, 9999], area: area, scale: 2) == area, "large box is cut to the area")
+let badBoxes: [[Double]] = [[1, 2, 3], [5, 5, 5, 5], [9, 9, 1, 1], [.nan, 0, 1, 1], [5000, 5000, 6000, 6000]]
+for box in badBoxes {
+    check(PictureScale.pageRect(box: box, area: area, scale: 2) == nil, "bad box \(box) is refused")
+}
+
+exit(failures == 0 ? 0 : 1)

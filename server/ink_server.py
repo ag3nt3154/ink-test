@@ -1,0 +1,238 @@
+"""Receives a notebook page from the iPad and returns typed notes from Claude Code.
+
+Run:   python ink_server.py          (real answers, needs `claude auth login` once)
+       python ink_server.py --demo   (sample answers, to test the connection)
+"""
+import argparse
+import base64
+import binascii
+import hmac
+import json
+import os
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+MAX_BODY = 14 * 1024 * 1024
+AI_TIMEOUT = 170  # Shorter than the app's 180 seconds, so that the app gets our error text.
+CODE_FILE = Path.home() / ".ink-server" / "code.txt"
+CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # No letters that look the same.
+
+SYSTEM_PROMPT = """\
+You are the assistant inside a handwritten notebook. You see a picture of a page and you \
+write short typed notes that the app puts next to the handwriting.
+
+- Answer questions, do what the writer asks, and point out mistakes in their work.
+- Write one note for each question or problem. Keep each note short enough to fit in a margin.
+- Text in blue boxes is a note that you wrote earlier. Do not repeat it.
+- Use plain text with Unicode math symbols. Do not use Markdown or LaTeX.
+- If you cannot read something, say which part in a note. Do not guess.
+- If nothing on the page needs an answer, return one note with a short, useful comment."""
+
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["notes"],
+    "properties": {"notes": {"type": "array", "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["text", "box"],
+        "properties": {
+            "text": {"type": "string"},
+            "box": {
+                "type": "array", "items": {"type": "number"},
+                "description": "[x1, y1, x2, y2] in pixels, around the ink that this note is about",
+            },
+        },
+    }}},
+}
+
+
+class AIError(Exception):
+    """The AI gave no usable answer. The message is shown on the iPad."""
+
+
+def check_notes(data):
+    try:
+        notes = [{"text": n["text"], "box": [float(v) for v in n["box"]]} for n in data["notes"]]
+    except (KeyError, TypeError, ValueError):
+        raise AIError("Claude Code returned an answer in the wrong format.") from None
+    if any(not isinstance(n["text"], str) or len(n["box"]) != 4 for n in notes):
+        raise AIError("Claude Code returned an answer in the wrong format.")
+    return notes
+
+
+def ask_claude_code(png, width, height, model="opus"):
+    exe = shutil.which("claude")
+    if not exe:
+        raise AIError("Claude Code is not installed on the PC.")
+    message = {"type": "user", "message": {"role": "user", "content": [
+        {"type": "image", "source": {
+            "type": "base64", "media_type": "image/png", "data": base64.b64encode(png).decode()}},
+        {"type": "text", "text":
+            f"This page picture is {width} x {height} pixels. Write your notes for it. "
+            "Give each box as [x1, y1, x2, y2] in pixel coordinates of this picture."},
+    ]}}
+    # A page is untrusted text, so Claude Code gets no tools and no customizations.
+    cmd = [exe, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+           "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+           "--model", model, "--effort", "medium",
+           "--system-prompt", SYSTEM_PROMPT, "--json-schema", json.dumps(SCHEMA)]
+    # Use the normal Claude Code sign-in, not a key or a parent session from this terminal.
+    env = {k: v for k, v in os.environ.items()
+           if k == "CLAUDE_CONFIG_DIR" or not k.startswith(("ANTHROPIC", "CLAUDE"))}
+    try:
+        run = subprocess.run(cmd, input=json.dumps(message) + "\n", capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=AI_TIMEOUT, env=env,
+                             cwd=tempfile.gettempdir())
+    except subprocess.TimeoutExpired:
+        raise AIError("Claude Code took too long. Try a smaller area.") from None
+    except OSError as e:
+        raise AIError(f"Claude Code did not start: {e}") from None
+
+    result = None
+    for line in run.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            result = event
+    if result is None:
+        raise AIError(f"Claude Code stopped with no answer. {run.stderr.strip()[-200:]}".strip())
+    if result.get("is_error"):
+        raise AIError(f"Claude Code: {result.get('result') or result.get('subtype') or 'unknown error'}")
+    return check_notes(result.get("structured_output"))
+
+
+def demo_ai(png, width, height):
+    return [
+        {"text": f"Demo note. The PC received a picture of {width} x {height} pixels.",
+         "box": [width * 0.1, height * 0.1, width * 0.6, height * 0.2]},
+        {"text": "Second demo note: 3x + 7 = 25, so x = 6 ✓",
+         "box": [width * 0.1, height * 0.3, width * 0.6, height * 0.4]},
+    ]
+
+
+def png_size(data):
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError("not a PNG picture")
+    return struct.unpack(">II", data[16:24])
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 30  # A connection that sends nothing must not stay open.
+
+    def do_GET(self):
+        if self.authorized():
+            if self.path == "/health":
+                self.reply(200, {"ok": True})
+            else:
+                self.reply(404, {"error": "Unknown address."})
+
+    def do_POST(self):
+        # Read the body first, also for errors: a reply before that can break the connection.
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = -1
+        if length < 0:
+            return self.reply(400, {"error": "The request has no length."})
+        if length > MAX_BODY:
+            return self.reply(413, {"error": "The picture is too large."})
+        body = self.rfile.read(length)
+        if not self.authorized():
+            return
+        if self.path != "/ask":
+            return self.reply(404, {"error": "Unknown address."})
+        try:
+            png = base64.b64decode(json.loads(body)["image"], validate=True)
+            width, height = png_size(png)
+        except (ValueError, KeyError, TypeError, binascii.Error):
+            return self.reply(400, {"error": "The request has no valid picture."})
+        try:
+            with self.server.ai_lock:  # One page at a time.
+                notes = self.server.ai(png, width, height)
+        except AIError as e:
+            print(f"Ask failed: {e}")
+            return self.reply(502, {"error": str(e)})
+        print(f"Answered a {width} x {height} picture with {len(notes)} notes")
+        self.reply(200, {"notes": notes})
+
+    def authorized(self):
+        sent = self.headers.get("Authorization", "").encode("utf-8", "replace")
+        if hmac.compare_digest(sent, f"Bearer {self.server.code}".encode()):
+            return True
+        self.reply(401, {"error": "The pairing code is wrong."})
+        return False
+
+    def reply(self, status, data):
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def make_server(host, port, code, ai):
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.daemon_threads = True
+    httpd.code, httpd.ai, httpd.ai_lock = code, ai, threading.Lock()
+    return httpd
+
+
+def load_code(path=CODE_FILE):
+    if path.exists():
+        code = path.read_text().strip()
+        if code:
+            return code
+    code = "-".join("".join(secrets.choice(CODE_LETTERS) for _ in range(4)) for _ in range(3))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(code)
+    return code
+
+
+def local_address():
+    # This sends no data. It only asks the system which network address it would use.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
+def main():
+    p = argparse.ArgumentParser(description="Answers notebook pages from the iPad with Claude Code.")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--host", default="0.0.0.0", help="network address to listen on")
+    p.add_argument("--model", default="opus", help="Claude Code model name")
+    p.add_argument("--code", help="use this pairing code, not the saved one")
+    p.add_argument("--demo", action="store_true", help="return sample notes and do not use Claude Code")
+    args = p.parse_args()
+    code = args.code or load_code()
+    ai = demo_ai if args.demo else partial(ask_claude_code, model=args.model)
+    httpd = make_server(args.host, args.port, code, ai)
+    print(f"Ink server is ready{' in DEMO mode' if args.demo else ''}. Type this into the iPad app:")
+    print(f"  Address:      {local_address()}:{args.port}")
+    print(f"  Pairing code: {code}")
+    print("Press Ctrl+C to stop.", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

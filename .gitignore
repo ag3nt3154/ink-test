@@ -3,3 +3,5 @@
 .DS_Store
 *.ipa
 out/
+__pycache__/
+.pytest_cache/

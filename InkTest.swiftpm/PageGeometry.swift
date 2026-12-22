@@ -1,0 +1,77 @@
+import CoreGraphics
+
+/// Page coordinates never change with the screen size. The canvas only zooms the page.
+enum PageGeometry {
+    static let size = CGSize(width: 1024, height: 1448)
+    static let rect = CGRect(origin: .zero, size: size)
+}
+
+enum PictureScale {
+    // Limits for Claude pictures. A larger picture is made smaller before Claude sees it,
+    // and then the returned positions would not match the picture that we sent.
+    static let maxEdge = 2576.0
+    static let maxPatches = 4784
+    static let patch = 28.0
+
+    /// The largest scale, up to 3, that stays inside the limits.
+    static func best(for size: CGSize) -> Double {
+        var scale = 3.0
+        while scale > 0.25 && !fits(size, scale) { scale -= 0.05 }
+        return scale
+    }
+
+    static func fits(_ size: CGSize, _ scale: Double) -> Bool {
+        let width = (size.width * scale).rounded(.up)
+        let height = (size.height * scale).rounded(.up)
+        let patches = Int((width / patch).rounded(.up)) * Int((height / patch).rounded(.up))
+        return max(width, height) <= maxEdge && patches <= maxPatches
+    }
+
+    /// Changes a `[x1, y1, x2, y2]` box in picture pixels to a rectangle on the page.
+    static func pageRect(box: [Double], area: CGRect, scale: Double) -> CGRect? {
+        guard box.count == 4, box.allSatisfy(\.isFinite), box[2] > box[0], box[3] > box[1] else { return nil }
+        let rect = CGRect(
+            x: area.minX + box[0] / scale, y: area.minY + box[1] / scale,
+            width: (box[2] - box[0]) / scale, height: (box[3] - box[1]) / scale
+        ).intersection(area)
+        return rect.isNull ? nil : rect
+    }
+}
+
+enum NotePlacer {
+    static let step = 16.0
+    static let margin = 24.0
+    static let gap = 8.0
+
+    /// The free position nearest to `anchor`. It prefers the space below or beside the ink.
+    static func place(size: CGSize, near anchor: CGRect, avoiding obstacles: [CGRect]) -> CGPoint {
+        let limits = PageGeometry.rect.insetBy(dx: margin, dy: margin)
+        let maxX = max(limits.minX, limits.maxX - size.width)
+        let maxY = max(limits.minY, limits.maxY - size.height)
+        let blocked = obstacles.map { $0.insetBy(dx: -gap, dy: -gap) }
+
+        var best: (point: CGPoint, cost: Double)?
+        for y in stride(from: limits.minY, through: maxY, by: step) {
+            for x in stride(from: limits.minX, through: maxX, by: step) {
+                let rect = CGRect(origin: CGPoint(x: x, y: y), size: size)
+                let newCost = cost(of: rect, near: anchor)
+                if let best, newCost >= best.cost { continue }
+                if blocked.contains(where: { $0.intersects(rect) }) { continue }
+                best = (rect.origin, newCost)
+            }
+        }
+        // On a full page, a note on top of ink is better than no note: the user can move it.
+        return best?.point ?? CGPoint(
+            x: min(max(anchor.minX, limits.minX), maxX),
+            y: min(max(anchor.maxY + gap, limits.minY), maxY)
+        )
+    }
+
+    private static func cost(of rect: CGRect, near anchor: CGRect) -> Double {
+        let dx = max(0, max(anchor.minX - rect.maxX, rect.minX - anchor.maxX))
+        let dy = max(0, max(anchor.minY - rect.maxY, rect.minY - anchor.maxY))
+        let above = rect.maxY <= anchor.minY ? 60.0 : 0
+        let sideways = 0.2 * min(abs(rect.minX - anchor.minX), abs(rect.minX - anchor.maxX))
+        return (dx * dx + dy * dy).squareRoot() + above + sideways
+    }
+}

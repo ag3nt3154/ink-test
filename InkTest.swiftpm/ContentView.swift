@@ -1,39 +1,214 @@
 import SwiftUI
 
 struct ContentView: View {
-    @StateObject private var store = InkStore()
+    @StateObject private var notebook = Notebook()
     @Environment(\.scenePhase) private var scenePhase
-    @State private var fingerDraws = false
-    @State private var confirmClear = false
+    @AppStorage("finger-draws") private var fingerDraws = false
+    @State private var confirmDelete = false
+    @State private var pdf: SharedFile?
 
     var body: some View {
         NavigationStack {
-            CanvasView(canvas: store.canvas, fingerDraws: fingerDraws)
+            CanvasView(canvas: notebook.canvas, fingerDraws: fingerDraws)
                 .ignoresSafeArea(edges: .bottom)
-                .navigationTitle("Ink Test")
+                .navigationTitle("Page \(notebook.index + 1) of \(notebook.pages.count)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Text(store.status)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize()
-                    }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Toggle("Finger draws", isOn: $fingerDraws)
-                        Button("Clear", role: .destructive) {
-                            confirmClear = true
-                        }
-                    }
+                    pageButtons
+                    askButtons
                 }
-                .alert("Clear all ink?", isPresented: $confirmClear) {
-                    Button("Clear", role: .destructive) { store.clear() }
-                    Button("Cancel", role: .cancel) {}
-                }
+        }
+        .preferredColorScheme(.light)
+        .sheet(isPresented: $notebook.needsConnection) {
+            ConnectionView(connection: notebook.connection) { notebook.connection = $0 }
+        }
+        .sheet(item: $notebook.editing) { note in
+            NoteEditor(note: note) { text in
+                notebook.changeNote(note.id) { $0.text = text }
+            } delete: {
+                notebook.deleteNote(note.id)
+            }
+        }
+        .sheet(item: $pdf) { ShareSheet(url: $0.url) }
+        .alert("Delete this page?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) { notebook.deletePage() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You cannot undo this.")
+        }
+        .alert("Ink", isPresented: hasMessage) {
+            Button("OK") {}
+        } message: {
+            Text(notebook.message ?? "")
         }
         .onChange(of: scenePhase) { _, phase in
             // The system can stop the app at any time after it leaves the screen.
-            if phase != .active { store.saveNow() }
+            if phase != .active { notebook.saveNow() }
+        }
+    }
+
+    private var hasMessage: Binding<Bool> {
+        Binding { notebook.message != nil } set: { if !$0 { notebook.message = nil } }
+    }
+
+    private var pageButtons: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button("Previous page", systemImage: "chevron.left") {
+                notebook.showPage(notebook.index - 1)
+            }
+            .disabled(notebook.index == 0)
+            Button("Next page", systemImage: "chevron.right") {
+                notebook.showPage(notebook.index + 1)
+            }
+            .disabled(notebook.index == notebook.pages.count - 1)
+            Button("New page", systemImage: "plus") { notebook.addPage() }
+        }
+    }
+
+    private var askButtons: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if notebook.asking {
+                ProgressView()
+            } else if notebook.picking {
+                Button("Cancel") { notebook.cancelPicking() }
+            } else {
+                Button("Circle", systemImage: "lasso") { notebook.pickArea() }
+                Button("Ask") { notebook.ask() }
+            }
+            Menu("More", systemImage: "ellipsis.circle") {
+                Text(notebook.status)
+                Toggle("Finger draws", isOn: $fingerDraws)
+                Button("Export PDF", systemImage: "square.and.arrow.up") {
+                    pdf = notebook.exportPDF().map { SharedFile(url: $0) }
+                }
+                Button("PC connection", systemImage: "desktopcomputer") {
+                    notebook.needsConnection = true
+                }
+                Button("Delete page", systemImage: "trash", role: .destructive) {
+                    confirmDelete = true
+                }
+            }
+        }
+    }
+}
+
+struct SharedFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+struct NoteEditor: View {
+    let save: (String) -> Void
+    let delete: () -> Void
+    @State private var text: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(note: AINote, save: @escaping (String) -> Void, delete: @escaping () -> Void) {
+        self.save = save
+        self.delete = delete
+        _text = State(initialValue: note.text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $text)
+                .font(.body)
+                .padding()
+                .navigationTitle("AI note")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarLeading) {
+                        Button("Delete", role: .destructive) {
+                            delete()
+                            dismiss()
+                        }
+                        Button("Copy") { UIPasteboard.general.string = text }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            save(text)
+                            dismiss()
+                        }
+                        .disabled(text.isEmpty)
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct ConnectionView: View {
+    @State var connection: Connection
+    let save: (Connection) -> Void
+    @State private var result = ""
+    @State private var testing = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Address, for example 192.168.1.20:8765", text: $connection.address)
+                        .keyboardType(.numbersAndPunctuation)
+                    TextField("Pairing code", text: $connection.code)
+                } footer: {
+                    Text("Start the ink server on the PC. It shows the address and the pairing code.")
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                Section {
+                    Button("Test connection") { test() }
+                        .disabled(testing || !connection.isComplete)
+                    if !result.isEmpty { Text(result) }
+                }
+            }
+            .navigationTitle("PC connection")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { store() }
+                }
+            }
+        }
+    }
+
+    private func store() {
+        connection.address = connection.address.trimmingCharacters(in: .whitespaces)
+        connection.code = connection.code.trimmingCharacters(in: .whitespaces)
+        save(connection)
+        if connection.save() {
+            dismiss()
+        } else {
+            result = "The iPad could not store the code. It works until you close the app."
+        }
+    }
+
+    private func test() {
+        testing = true
+        result = "Testing…"
+        let client = connection.client
+        Task {
+            defer { testing = false }
+            do {
+                try await client.check()
+                result = "The connection works."
+            } catch {
+                result = error.localizedDescription
+            }
         }
     }
 }
