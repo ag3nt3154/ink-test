@@ -9,7 +9,8 @@ It is not for the App Store. Design: `wiki/design/ai-notebook.md`.
 - `tests/main.swift` tests the page logic on the Mac runner.
 - Development is on Windows, so Swift cannot be compiled locally. GitHub Actions
   (`.github/workflows/build.yml`) compiles the app on a Mac runner.
-- Mac minutes are limited on a private repo. Put related changes in one push.
+- The repo is public, so Mac builds are free. Never commit pages, pairing codes, keys or
+  personal data. Build files and logs are public too.
 
 ## Commands
 

@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 
-# Mac minutes are expensive: stop an old build when a new one starts.
+# Stop an old build when a new one starts.
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
