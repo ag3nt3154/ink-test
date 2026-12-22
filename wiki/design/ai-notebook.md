@@ -50,4 +50,8 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
   most about 55 pixels off. A page that asked Claude to read a PC file was refused.
 - The `claude` command has its own sign-in, separate from the desktop app. If Ask fails
   with "OAuth session expired", run `claude auth login`.
-- Not checked yet: real handwriting and the iPad to PC connection.
+- 2026-12-22: the user asked from the real iPad over Wi-Fi and got a reply. The server
+  received one circled area (924 x 540).
+- The iPad gets the code with the Working Copy app (pull, then run in Swift Playground).
+- Not checked yet: a pull while the project exists in Swift Playground, a full page from
+  the iPad, moving and editing notes, more than one page, and PDF export.
