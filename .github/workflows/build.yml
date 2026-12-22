@@ -1,0 +1,75 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths: ["InkTest.swiftpm/**", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Mac minutes are expensive: stop an old build when a new one starts.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: InkTest.swiftpm
+    env:
+      BUNDLE_ID: com.example.inktest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prepare
+        run: |
+          xcodebuild -version
+          mkdir -p "$RUNNER_TEMP/out"
+          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
+          test "$UDID" != "null"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+
+      - name: Build for simulator
+        run: |
+          xcodebuild build -scheme InkTest -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Test that ink is saved and loaded
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          APP=$(find "$RUNNER_TEMP/sim/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          xcrun simctl bootstatus "$UDID"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-ink
+          sleep 15
+          xcrun simctl io "$UDID" screenshot "$OUT/1-sample-ink.png"
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)
+          test -s "$DATA/Documents/page.pkdrawing"
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          sleep 8
+          xcrun simctl io "$UDID" screenshot "$OUT/2-after-restart.png"
+
+      - name: Build unsigned app file for iPad
+        run: |
+          xcodebuild build -scheme InkTest -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath "$RUNNER_TEMP/dev" CODE_SIGNING_ALLOWED=NO -quiet
+          APP=$(find "$RUNNER_TEMP/dev/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/out/InkTest-unsigned.ipa" Payload
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: InkTest
+          path: ${{ runner.temp }}/out
+          retention-days: 14
