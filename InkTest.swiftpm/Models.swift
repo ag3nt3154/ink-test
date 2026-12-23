@@ -178,14 +178,17 @@ enum NoteStyle {
         bar.setFill()
         let line = CGRect(x: rect.minX + 3, y: rect.minY + 5, width: 2.5, height: rect.height - 8)
         UIBezierPath(roundedRect: line, cornerRadius: 1.25).fill()
-        context.saveGState()
-        // Core Text draws upward, and the page goes downward.
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        // Core Text draws upward, and the page goes downward. Turn the axes and not only the
+        // text matrix: the text matrix turns the letters, but not the offset of powers and indexes.
         for (i, row) in rows(of: note, printed).enumerated() {
-            context.textPosition = CGPoint(x: rect.minX + printLeft, y: rect.minY + (CGFloat(i) + 0.76) * Rows.height)
+            context.saveGState()
+            context.translateBy(x: rect.minX + printLeft, y: rect.minY + (CGFloat(i) + 0.76) * Rows.height)
+            context.scaleBy(x: 1, y: -1)
+            context.textMatrix = .identity
+            context.textPosition = .zero
             CTLineDraw(row, context)
+            context.restoreGState()
         }
-        context.restoreGState()
     }
 
     /// The highest and the lowest place that the letters of a printed answer touch.
