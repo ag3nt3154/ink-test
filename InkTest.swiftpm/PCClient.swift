@@ -4,6 +4,8 @@ import Security
 /// Talks to `server/ink_server.py` on the PC.
 struct PCClient {
     struct Answer: Decodable {
+        /// An old server does not send it.
+        let title: String?
         let text: String
         let box: [Double]
     }

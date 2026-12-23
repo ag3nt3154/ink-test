@@ -17,9 +17,9 @@ enum PDFPlacement {
     }
 }
 
-/// A4 paper with lines, 7 mm apart.
+/// A4 paper with lines, 6 mm apart.
 enum RuledPaper {
-    static let spacing = 7 * PageGeometry.size.width / 210
+    static let spacing = 6 * PageGeometry.size.width / 210
     static let lines: [CGFloat] = Array(
         stride(from: 3 * spacing, through: PageGeometry.size.height - spacing, by: spacing)
     )
@@ -29,6 +29,80 @@ enum RuledPaper {
         guard let pdf else { return lines }
         return lines.filter { $0 >= pdf.maxY + spacing }
     }
+}
+
+/// The places of all pages of a document, one below the other, at the present zoom.
+struct PageStack {
+    static let gap: CGFloat = 16
+
+    var count = 1
+    var zoom: CGFloat = 1
+    private(set) var viewport = CGSize.zero
+
+    private var step: CGFloat { (PageGeometry.size.height + Self.gap) * zoom }
+    private var pageSize: CGSize {
+        CGSize(width: PageGeometry.size.width * zoom, height: PageGeometry.size.height * zoom)
+    }
+
+    /// A page that is smaller than the screen is in the center.
+    private var left: CGFloat { max(0, (viewport.width - pageSize.width) / 2) }
+
+    var contentSize: CGSize {
+        CGSize(width: max(viewport.width, pageSize.width), height: CGFloat(count) * step - Self.gap * zoom)
+    }
+
+    /// The zoom at which a page is as wide as the screen.
+    private var fit: CGFloat { viewport.width / PageGeometry.size.width }
+    var maximumZoom: CGFloat { fit * 3 }
+    /// A third of the zoom that shows one full page, so about three pages are on the screen.
+    var minimumZoom: CGFloat { min(fit, viewport.height / PageGeometry.size.height) / 3 }
+
+    func limited(_ zoom: CGFloat) -> CGFloat { min(max(zoom, minimumZoom), maximumZoom) }
+
+    /// The first size gives pages as wide as the screen. After a turn of the iPad, a page fills
+    /// the same part of the width as before.
+    mutating func resize(to size: CGSize) {
+        let old = viewport.width > 0 ? zoom / fit : 1
+        viewport = size
+        zoom = limited(old * fit)
+    }
+
+    func frame(_ i: Int) -> CGRect {
+        CGRect(origin: CGPoint(x: left, y: CGFloat(i) * step), size: pageSize)
+    }
+
+    /// The pages on the screen, and some more on each side.
+    func pages(in visible: CGRect, more: Int = 0) -> ClosedRange<Int> {
+        let last = count - 1
+        let from = min(max(0, Int((visible.minY / step).rounded(.down)) - more), last)
+        let to = min(max(from, Int((visible.maxY / step).rounded(.down)) + more), last)
+        return from...to
+    }
+
+    /// The page that the user looks at. Nil if all pages are on the screen, because then the
+    /// position says nothing.
+    func current(in visible: CGRect) -> Int? {
+        guard contentSize.height > viewport.height else { return nil }
+        if visible.minY <= 0 { return 0 }
+        if visible.maxY >= contentSize.height { return count - 1 }
+        return min(max(0, Int(visible.midY / step)), count - 1)
+    }
+
+    /// The part of a page that needs a canvas. It has a constant size, is never larger than
+    /// the screen, and covers all of the page that is visible.
+    func window(_ i: Int, in visible: CGRect) -> CGRect {
+        let page = frame(i)
+        let size = CGSize(width: min(viewport.width, page.width), height: min(viewport.height, page.height))
+        return CGRect(
+            x: min(max(0, visible.minX - page.minX), page.width - size.width),
+            y: min(max(0, visible.minY - page.minY), page.height - size.height),
+            width: size.width, height: size.height
+        )
+    }
+
+    /// Positions that do not change with the zoom, to keep a point below the fingers.
+    func point(at place: CGPoint) -> CGPoint { CGPoint(x: (place.x - left) / zoom, y: place.y / zoom) }
+    func place(of point: CGPoint) -> CGPoint { CGPoint(x: point.x * zoom + left, y: point.y * zoom) }
 }
 
 enum Selection {

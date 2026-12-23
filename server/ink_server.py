@@ -42,6 +42,8 @@ write short typed notes that the app puts next to the handwriting.
 
 - The writer uses the notebook to learn. Be correct, clear and friendly.
 - Write one note for each question or problem. Keep each note short enough to fit in a margin.
+- Give each note a title of 2 to 5 words that says what it is about. The title is above the \
+note, so do not repeat it in the text.
 - Printed text in a box with a blue bar on its left side is a note that you wrote earlier. \
 Do not repeat it.
 - Other printed text can be a page of a textbook that the writer reads. The writer's own work \
@@ -76,8 +78,9 @@ SCHEMA = {
     "properties": {"notes": {"type": "array", "items": {
         "type": "object",
         "additionalProperties": False,
-        "required": ["text", "box"],
+        "required": ["title", "text", "box"],
         "properties": {
+            "title": {"type": "string"},
             "text": {"type": "string"},
             "box": {
                 "type": "array", "items": {"type": "number"},
@@ -103,10 +106,11 @@ class AIError(Exception):
 
 def check_notes(data):
     try:
-        notes = [{"text": n["text"], "box": [float(v) for v in n["box"]]} for n in data["notes"]]
+        notes = [{"title": n["title"], "text": n["text"], "box": [float(v) for v in n["box"]]}
+                 for n in data["notes"]]
     except (KeyError, TypeError, ValueError):
         raise AIError("Claude Code returned an answer in the wrong format.") from None
-    if any(not isinstance(n["text"], str) or len(n["box"]) != 4 for n in notes):
+    if any(not isinstance(n["title"], str) or not isinstance(n["text"], str) or len(n["box"]) != 4 for n in notes):
         raise AIError("Claude Code returned an answer in the wrong format.")
     return notes
 
@@ -186,9 +190,9 @@ def ask_claude_code(question, model, effort):
 def demo_ai(question, model, effort):
     width, height = question.width, question.height
     return [
-        {"text": f"Demo note. The PC received a picture of {width} x {height} pixels.",
+        {"title": "Picture size", "text": f"Demo note. The PC received a picture of {width} x {height} pixels.",
          "box": [width * 0.1, height * 0.1, width * 0.6, height * 0.2]},
-        {"text": "Second demo note: 3x + 7 = 25, so x = 6 ✓ ∫ 2x dx = x² + C, α ≤ √β, x₁ ∈ ℝ, 10⁻³ⁿ",
+        {"title": "A linear equation", "text": "Second demo note: 3x + 7 = 25, so x = 6 ✓ ∫ 2x dx = x² + C, α ≤ √β, x₁ ∈ ℝ, 10⁻³ⁿ",
          "box": [width * 0.1, height * 0.3, width * 0.6, height * 0.4]},
     ], f"demo-{model}"
 

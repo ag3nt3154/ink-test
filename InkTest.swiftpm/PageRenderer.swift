@@ -66,7 +66,7 @@ enum PageRenderer {
         // In dark mode PencilKit changes black ink to white, which is not visible on white paper.
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
             if !page.ink.strokes.isEmpty { page.ink.image(from: area, scale: scale).draw(in: area) }
-            for note in page.notes { NoteStyle.draw(note.text, in: note.frame) }
+            for note in page.notes { NoteStyle.draw(note, in: note.frame) }
         }
     }
 }

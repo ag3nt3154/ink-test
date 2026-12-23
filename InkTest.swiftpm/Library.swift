@@ -3,9 +3,14 @@ import Foundation
 
 struct AINote: Codable, Identifiable, Equatable {
     var id = UUID()
+    /// A few words. Notes from version 0.8 and older have none.
+    var title: String?
     var text: String
     var x: Double
     var y: Double
+
+    /// The title and the text, to copy them.
+    var fullText: String { [title, text].compactMap { $0 }.joined(separator: "\n") }
 }
 
 struct Page: Codable, Identifiable, Equatable {
@@ -90,6 +95,11 @@ struct Library: Codable, Equatable {
                 }
             }
         }
+    }
+
+    /// The page that has a note.
+    func page(ofNote id: UUID) -> Page? {
+        documents.lazy.flatMap(\.pages).first { $0.notes.contains { $0.id == id } }
     }
 
     func document(ofPage id: UUID) -> Document? {

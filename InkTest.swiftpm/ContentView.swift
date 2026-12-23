@@ -4,6 +4,7 @@ struct ContentView: View {
     @StateObject private var notebook = Notebook()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("finger-draws") private var fingerDraws = false
+    @AppStorage(NoteStyle.sizeKey) private var noteSize = Int(NoteStyle.fontSize)
     @State private var confirmDelete = false
     @State private var showLibrary = false
     @State private var goToPage = false
@@ -14,8 +15,8 @@ struct ContentView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if notebook.library.tabs.count > 1 { TabStrip(notebook: notebook) }
-                CanvasView(canvas: notebook.canvas, fingerDraws: fingerDraws)
-                    .background(.white)
+                CanvasView(view: notebook.view, fingerDraws: fingerDraws)
+                    .overlay { PencilBar(notebook: notebook).padding(.bottom, 12) }
             }
                 .ignoresSafeArea(edges: .bottom)
                 .navigationBarTitleDisplayMode(.inline)
@@ -26,13 +27,16 @@ struct ContentView: View {
                 }
         }
         .preferredColorScheme(.light)
-        .sheet(isPresented: $showLibrary, onDismiss: showPens) { LibraryView(notebook: notebook) }
+        .sheet(isPresented: $showLibrary) { LibraryView(notebook: notebook) }
         .sheet(isPresented: $notebook.needsConnection) {
             ConnectionView(connection: notebook.connection) { notebook.connection = $0 }
         }
         .sheet(item: $notebook.editing) { note in
-            NoteEditor(note: note) { text in
-                notebook.changeNote(note.id) { $0.text = text }
+            NoteEditor(note: note) { title, text in
+                notebook.changeNote(note.id) {
+                    $0.title = title.isEmpty ? nil : title
+                    $0.text = text
+                }
             } delete: {
                 notebook.deleteNote(note.id)
             }
@@ -43,9 +47,8 @@ struct ContentView: View {
                 .keyboardType(.numberPad)
             Button("Go") {
                 if let number = Int(pageNumber) { notebook.showPage(number - 1) }
-                showPens()
             }
-            Button("Cancel", role: .cancel) { showPens() }
+            Button("Cancel", role: .cancel) {}
         }
         .alert("Delete this page?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { notebook.deletePage() }
@@ -67,6 +70,7 @@ struct ContentView: View {
             }
             if phase == .background { notebook.backupInBackground() }
         }
+        .onChange(of: noteSize) { notebook.showAllNotes() }
         .task {
             notebook.loadOptions()
             notebook.backupSoon(after: 1)
@@ -77,9 +81,6 @@ struct ContentView: View {
         // The document list shows the message itself while it is open.
         Binding { notebook.message != nil && !showLibrary } set: { if !$0 { notebook.message = nil } }
     }
-
-    /// A text field takes the pen toolbar away from the page.
-    private func showPens() { notebook.canvas.becomeFirstResponder() }
 
     private var title: some ToolbarContent {
         ToolbarItem(placement: .principal) {
@@ -133,6 +134,10 @@ struct ContentView: View {
                 if let model = notebook.lastModel { Text("Last answer: \(model)") }
                 Button("Paste ink", systemImage: "doc.on.clipboard") { notebook.paste() }
                 Toggle("Finger draws", isOn: $fingerDraws)
+                Picker("AI note size", systemImage: "textformat.size", selection: $noteSize) {
+                    ForEach(NoteStyle.sizes, id: \.self) { Text("\($0) points").tag($0) }
+                }
+                .pickerStyle(.menu)
                 Button("Export PDF", systemImage: "square.and.arrow.up") {
                     pdf = notebook.exportPDF().map { SharedFile(url: $0) }
                 }
@@ -184,20 +189,26 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 struct NoteEditor: View {
-    let save: (String) -> Void
+    let save: (String, String) -> Void
     let delete: () -> Void
+    @State private var title: String
     @State private var text: String
     @Environment(\.dismiss) private var dismiss
 
-    init(note: AINote, save: @escaping (String) -> Void, delete: @escaping () -> Void) {
+    init(note: AINote, save: @escaping (String, String) -> Void, delete: @escaping () -> Void) {
         self.save = save
         self.delete = delete
+        _title = State(initialValue: note.title ?? "")
         _text = State(initialValue: note.text)
     }
 
     var body: some View {
         NavigationStack {
-            TextEditor(text: $text)
+            VStack {
+                TextField("Title", text: $title)
+                Divider()
+                TextEditor(text: $text)
+            }
                 .font(Font(NoteStyle.font))
                 .padding()
                 .navigationTitle("AI note")
@@ -208,11 +219,11 @@ struct NoteEditor: View {
                             delete()
                             dismiss()
                         }
-                        Button("Copy") { UIPasteboard.general.string = text }
+                        Button("Copy") { UIPasteboard.general.string = title.isEmpty ? text : "\(title)\n\(text)" }
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
-                            save(text)
+                            save(title.trimmingCharacters(in: .whitespacesAndNewlines), text)
                             dismiss()
                         }
                         .disabled(text.isEmpty)

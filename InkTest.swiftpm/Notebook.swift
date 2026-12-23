@@ -3,8 +3,8 @@ import PencilKit
 
 /// Owns the documents, saves them, and sends them to the PC.
 @MainActor
-final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
-    let canvas = InkCanvasView()
+final class Notebook: NSObject, ObservableObject {
+    let view = PagesView()
     @Published private(set) var library = Library()
     @Published private(set) var importing = false
     @Published private(set) var asking = false
@@ -27,6 +27,16 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
             backupSoon(after: 1)
         }
     }
+
+    @Published var pencil = Notebook.savedPencil() {
+        didSet {
+            view.tool = pencil.tool
+            UserDefaults.standard.set(pencil.color.rawValue, forKey: "pencil-color")
+            cancelPicking()
+        }
+    }
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
 
     // Used by NotebookBackup.swift.
     @Published var backupStatus = "No backup yet"
@@ -63,22 +73,62 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     private var oldPagesURL: URL { folder.appending(path: "notebook.json") }
     private var openPDFs: [UUID: PDFDocument] = [:]
     private var pendingSave: Task<Void, Never>?
+    /// Pages with ink that is not in a file yet.
+    private var unsaved: Set<UUID> = []
 
     override init() {
         super.init()
         loadLibrary()
-        showCurrentPage()
-        canvas.delegate = self
-        canvas.notesLayer.onMove = { [weak self] id, point in
-            self?.changeNote(id) { $0.x = point.x; $0.y = point.y }
-        }
-        canvas.notesLayer.onTap = { [weak self] id in
-            guard let self else { return }
-            editing = pages[index].notes.first { $0.id == id }
-        }
+        connectView()
+        showDocument()
         #if targetEnvironment(simulator)
         runTestArguments()
         #endif
+    }
+
+    private func connectView() {
+        view.tool = pencil.tool
+        view.load = { [weak self] in self?.content(ofPage: $0) }
+        view.onInkChange = { [weak self] in self?.inkChanged($0) }
+        view.onLeave = { [weak self] in self?.save($0) ?? true }
+        view.onCurrent = { [weak self] in self?.pageIsCurrent($0) }
+        view.onSettled = { [weak self] in self?.saveLibrary() }
+        view.onMoveNote = { [weak self] id, point in
+            self?.changeNote(id) { $0.x = point.x; $0.y = point.y }
+        }
+        view.onTapNote = { [weak self] id in
+            self?.editing = self?.library.page(ofNote: id)?.notes.first { $0.id == id }
+        }
+        view.onUndoCleared = { [weak self] in self?.undoChanged() }
+        view.onPencilTap = { [weak self] in self?.pencil.erasing.toggle() }
+        for name in [
+            Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange
+        ] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(undoChanged), name: name, object: view.undoManager
+            )
+        }
+    }
+
+    private static func savedPencil() -> Pencil {
+        let color = UserDefaults.standard.string(forKey: "pencil-color").flatMap(Pencil.Color.init(rawValue:))
+        return Pencil(color: color ?? .black)
+    }
+
+    // MARK: Undo
+
+    func undo() { view.undoManager?.undo() }
+    func redo() { view.undoManager?.redo() }
+
+    @objc private func undoChanged() {
+        // The undo manager is not ready with its own work at this moment.
+        Task { updateUndo() }
+    }
+
+    private func updateUndo() {
+        let (undo, redo) = (view.undoManager?.canUndo == true, view.undoManager?.canRedo == true)
+        if canUndo != undo { canUndo = undo }
+        if canRedo != redo { canRedo = redo }
     }
 
     // MARK: Pages
@@ -87,10 +137,19 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     var index: Int { library.document.index }
 
     private func content(of page: Page) -> PageContent {
-        let isOpen = page.id == pages[index].id
-        return PageContent(
-            ink: isOpen ? canvas.drawing : loadInk(page.id), notes: page.notes, sheet: sheet(for: page)
-        )
+        PageContent(ink: ink(of: page.id), notes: page.notes, sheet: sheet(for: page))
+    }
+
+    /// The ink on the screen can be newer than the file.
+    private func ink(of id: UUID) -> PKDrawing { view.ink(of: id) ?? loadInk(id) }
+
+    private func setInk(_ ink: PKDrawing, of id: UUID) {
+        if view.setInk(ink, of: id) {
+            inkChanged(id)
+        } else {
+            write(ink.dataRepresentation(), to: inkURL(id))
+            pageChanged(id)
+        }
     }
 
     func content(ofPage id: UUID) -> PageContent? {
@@ -110,27 +169,29 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     func showPage(_ newIndex: Int) {
         guard pages.indices.contains(newIndex) else { return }
-        leavePage()
+        cancelPicking()
         library.document.index = newIndex
         saveLibrary()
-        showCurrentPage()
+        view.scroll(to: newIndex)
     }
 
-    /// The canvas has the ink of the open page, so save it before a different page opens.
-    private func leavePage() {
+    /// The user scrolled to a page or wrote on it.
+    private func pageIsCurrent(_ id: UUID) {
+        guard id != pages[index].id, let i = pages.firstIndex(where: { $0.id == id }) else { return }
+        library.document.index = i
+    }
+
+    private func leaveDocument() {
         saveNow()
         cancelPicking()
     }
 
-    private func showCurrentPage() {
-        let page = pages[index]
-        let sheet = self.sheet(for: page)
-        if page.pdfPage != nil, sheet == nil { message = "The app cannot read the PDF file of this document." }
-        canvas.paper.show(sheet)
-        canvas.drawing = loadInk(page.id)
-        // Undo must not bring ink from a different page onto this one.
-        canvas.undoManager?.removeAllActions()
-        canvas.notesLayer.show(page.notes)
+    private func showDocument() {
+        view.show(pages.map(\.id), index: index)
+        updateUndo()
+        if library.document.isPDF, pdf(of: library.current) == nil {
+            message = "The app cannot read the PDF file of this document."
+        }
     }
 
     func addPage() {
@@ -138,7 +199,10 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         library.document.pages.insert(page, at: index + 1)
         documentChanged(library.current)
         pageChanged(page.id)
-        showPage(index + 1)
+        cancelPicking()
+        library.document.index += 1
+        saveLibrary()
+        showDocument()
     }
 
     /// The user can remove pages with lines, but not the pages of a PDF.
@@ -146,18 +210,14 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     func deletePage() {
         guard canDeletePage else { return }
-        dropPendingSave()
+        cancelPicking()
         let old = pages[index]
         library.document.pages.remove(at: index)
         documentChanged(library.current)
+        unsaved.remove(old.id) // Or the page would write its file again when it goes away.
+        showDocument()
         forget([old])
         saveLibrary()
-        showCurrentPage()
-    }
-
-    private func dropPendingSave() {
-        pendingSave?.cancel()
-        pendingSave = nil
     }
 
     private func forget(_ pages: [Page]) {
@@ -175,19 +235,19 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     func openDocument(_ id: UUID) {
         guard id != library.current else { return }
-        leavePage()
+        leaveDocument()
         library.open(id)
         saveLibrary()
-        showCurrentPage()
+        showDocument()
     }
 
     func closeTab(_ id: UUID) {
         let isOpen = id == library.current
-        if isOpen { leavePage() }
+        if isOpen { leaveDocument() }
         library.close(id)
         openPDFs[id] = nil
         saveLibrary()
-        if isOpen { showCurrentPage() }
+        if isOpen { showDocument() }
     }
 
     func addNotebook() {
@@ -210,18 +270,16 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     func deleteDocument(_ id: UUID) {
         guard let document = library.documents.first(where: { $0.id == id }) else { return }
         let isOpen = id == library.current
-        if isOpen {
-            cancelPicking()
-            dropPendingSave()
-        }
+        if isOpen { cancelPicking() }
         let written = pagesWithContent(document)
+        unsaved.subtract(document.pages.map(\.id))
         library.delete(id)
+        if isOpen { showDocument() }
         openPDFs[id] = nil
         forget(written)
         try? FileManager.default.removeItem(at: pdfURL(id))
         documentQueue.pageDeleted(id)
         saveLibrary()
-        if isOpen { showCurrentPage() }
     }
 
     /// Returns false if the import failed. Then there is a message for the user.
@@ -247,7 +305,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         // A new install has one notebook with one page and nothing on it.
         let only = library.documents[0]
         let blank = library.documents.count == 1 && !only.isPDF && pages.count == 1
-            && pages[0].notes.isEmpty && canvas.drawing.strokes.isEmpty
+            && pages[0].notes.isEmpty && ink(of: pages[0].id).strokes.isEmpty
         for document in restored { library.add(document) }
         if blank, let first = restored.first {
             openDocument(first.id)
@@ -259,21 +317,30 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     // MARK: Notes
 
+    // A note can be on each page that is on the screen, not only on the open page.
     func changeNote(_ id: UUID, _ change: (inout AINote) -> Void) {
-        guard let i = pages[index].notes.firstIndex(where: { $0.id == id }) else { return }
-        change(&library.document.pages[index].notes[i])
-        notesChanged()
+        guard var page = library.page(ofNote: id),
+              let i = page.notes.firstIndex(where: { $0.id == id }) else { return }
+        change(&page.notes[i])
+        store(page)
     }
 
     func deleteNote(_ id: UUID) {
-        library.document.pages[index].notes.removeAll { $0.id == id }
-        notesChanged()
+        guard var page = library.page(ofNote: id) else { return }
+        page.notes.removeAll { $0.id == id }
+        store(page)
     }
 
-    private func notesChanged() {
-        pageChanged(pages[index].id)
+    private func store(_ page: Page) {
+        library[page: page.id] = page
+        pageChanged(page.id)
         saveLibrary()
-        canvas.notesLayer.show(pages[index].notes)
+        view.showNotes(page.notes, of: page.id)
+    }
+
+    /// Draws the notes again, for example after the user selected a different size.
+    func showAllNotes() {
+        for id in view.livePages { view.showNotes(library[page: id]?.notes ?? [], of: id) }
     }
 
     // MARK: Ask
@@ -296,32 +363,34 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     func pickArea() {
         picking = true
-        canvas.pickArea([
-            .init(title: "Copy", icon: "doc.on.doc") { [weak self] in self?.copy($0) },
-            .init(title: "Cut", icon: "scissors") { [weak self] in self?.cut($0) },
-            .init(title: "Ask", icon: "sparkles") { [weak self] in self?.ask(.ask, area: $0) },
-            .init(title: "Explain", icon: "lightbulb") { [weak self] in self?.ask(.explain, area: $0) },
-            .init(title: "Delete", icon: "trash", destructive: true) { [weak self] in self?.erase($0) }
-        ]) { [weak self] in
+        view.pickArea { [weak self] page in
+            [
+                .init(title: "Copy", icon: "doc.on.doc") { self?.copy($0, on: page) },
+                .init(title: "Cut", icon: "scissors") { self?.cut($0, on: page) },
+                .init(title: "Ask", icon: "sparkles") { self?.ask(.ask, on: page, area: $0) },
+                .init(title: "Explain", icon: "lightbulb") { self?.ask(.explain, on: page, area: $0) },
+                .init(title: "Delete", icon: "trash", destructive: true) { self?.erase($0, on: page) }
+            ]
+        } ended: { [weak self] in
             self?.picking = false
         }
     }
 
     func cancelPicking() {
-        picking = false
-        canvas.cancelPicking()
+        if picking { picking = false }
+        view.cancelPicking()
     }
 
     /// The page is the memory of the AI, so each request also shows the full page.
-    func ask(_ mode: PCClient.Mode, area: CGRect? = nil) {
+    func ask(_ mode: PCClient.Mode, on id: UUID? = nil, area: CGRect? = nil) {
         guard ready() else { return }
-        let page = pages[index]
+        let page = id.flatMap { library[page: $0] } ?? pages[index]
         let area = (area ?? PageGeometry.rect).insetBy(dx: -12, dy: -12)
             .intersection(PageGeometry.rect).integral
         let content = self.content(of: page)
         // The user can also ask about the text of a PDF, but only new ink can continue.
         let hasText = mode != .continue && content.sheet?.rect.intersects(area) == true
-        guard hasText || canvas.drawing.strokes.contains(where: { $0.renderBounds.intersects(area) }) else {
+        guard hasText || content.ink.strokes.contains(where: { $0.renderBounds.intersects(area) }) else {
             message = "There is no ink here. Write something first."
             return
         }
@@ -339,7 +408,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
             question.area = box(area, pageScale)
         }
         if mode == .continue, let answered = page.answered {
-            let new = canvas.drawing.strokes.filter { $0.path.creationDate > answered }.map(\.renderBounds)
+            let new = content.ink.strokes.filter { $0.path.creationDate > answered }.map(\.renderBounds)
             let boxes = InkGroups.boxes(of: new)
             let all = new.reduce(CGRect.null) { $0.union($1) }
             question.newInk = (boxes.count > 100 ? [all] : boxes).map { box($0, scale) }
@@ -381,17 +450,16 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         let printed = content.sheet?.textLines ?? []
         for answer in answers where !answer.text.isEmpty {
             let anchor = PictureScale.pageRect(box: answer.box, area: area, scale: scale) ?? area
+            let title = answer.title.flatMap { $0.isEmpty ? nil : $0 }
+            var note = AINote(title: title, text: answer.text, x: 0, y: 0)
             let point = NotePlacer.place(
-                size: NoteStyle.size(of: answer.text), near: anchor, avoiding: obstacles, andText: printed
+                size: NoteStyle.size(of: note), near: anchor, avoiding: obstacles, andText: printed
             )
-            let note = AINote(text: answer.text, x: point.x, y: point.y)
+            (note.x, note.y) = (point.x, point.y)
             page.notes.append(note)
             obstacles.append(note.frame)
         }
-        library[page: id] = page
-        pageChanged(id)
-        saveLibrary()
-        if id == pages[index].id { canvas.notesLayer.show(page.notes) }
+        store(page)
     }
 
     // MARK: Copy and paste
@@ -401,9 +469,9 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     /// Copies ink and a picture of it. If the area has only AI notes, it copies their text.
     /// The result is false if there was nothing to copy.
     @discardableResult
-    func copy(_ area: CGRect) -> Bool {
-        let strokes = canvas.drawing.strokes.filter { Selection.includes($0.renderBounds, in: area) }
-        let notes = pages[index].notes.filter { Selection.includes($0.frame, in: area) }
+    func copy(_ area: CGRect, on id: UUID) -> Bool {
+        let strokes = ink(of: id).strokes.filter { Selection.includes($0.renderBounds, in: area) }
+        let notes = (library[page: id]?.notes ?? []).filter { Selection.includes($0.frame, in: area) }
         if !strokes.isEmpty {
             let ink = PKDrawing(strokes: strokes)
             let bounds = notes.reduce(ink.bounds) { $0.union($1.frame) }.insetBy(dx: -12, dy: -12)
@@ -414,7 +482,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
                 )
             ]])
         } else if !notes.isEmpty {
-            UIPasteboard.general.string = notes.map(\.text).joined(separator: "\n\n")
+            UIPasteboard.general.string = notes.map(\.fullText).joined(separator: "\n\n")
         } else {
             message = "There is nothing to copy here."
             return false
@@ -422,34 +490,35 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         return true
     }
 
-    func cut(_ area: CGRect) {
-        if copy(area) { erase(area) }
+    func cut(_ area: CGRect, on id: UUID) {
+        if copy(area, on: id) { erase(area, on: id) }
     }
 
     /// Removes the ink and the AI notes in the area.
-    func erase(_ area: CGRect) {
-        let strokes = canvas.drawing.strokes.filter { !Selection.includes($0.renderBounds, in: area) }
-        let notes = pages[index].notes.filter { Selection.includes($0.frame, in: area) }
-        guard strokes.count < canvas.drawing.strokes.count || !notes.isEmpty else {
+    func erase(_ area: CGRect, on id: UUID) {
+        let all = ink(of: id).strokes
+        let strokes = all.filter { !Selection.includes($0.renderBounds, in: area) }
+        let notes = (library[page: id]?.notes ?? []).filter { Selection.includes($0.frame, in: area) }
+        guard strokes.count < all.count || !notes.isEmpty else {
             message = "There is nothing to delete here."
             return
         }
-        change(ink: PKDrawing(strokes: strokes), removing: notes)
+        change(id, ink: PKDrawing(strokes: strokes), removing: notes)
     }
 
     /// Changes the ink and the notes in one step that the user can undo and redo.
-    private func change(ink: PKDrawing, removing: [AINote] = [], adding: [AINote] = []) {
-        let old = canvas.drawing
-        // Opening another page removes all undo steps, so an undo is always for this page.
-        canvas.undoManager?.registerUndo(withTarget: self) {
-            $0.change(ink: old, removing: adding, adding: removing)
+    private func change(_ id: UUID, ink: PKDrawing, removing: [AINote] = [], adding: [AINote] = []) {
+        guard var page = library[page: id] else { return }
+        let old = self.ink(of: id)
+        // When a page goes away, all undo steps go too, so an undo always finds its page.
+        view.undoManager?.registerUndo(withTarget: self) {
+            $0.change(id, ink: old, removing: adding, adding: removing)
         }
-        canvas.drawing = ink
-        canvasViewDrawingDidChange(canvas)
+        setInk(ink, of: id)
         guard !removing.isEmpty || !adding.isEmpty else { return }
-        library.document.pages[index].notes.removeAll { note in removing.contains { $0.id == note.id } }
-        library.document.pages[index].notes += adding
-        notesChanged()
+        page.notes.removeAll { note in removing.contains { $0.id == note.id } }
+        page.notes += adding
+        store(page)
     }
 
     func paste() {
@@ -458,9 +527,10 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
             message = "There is no copied ink. Circle some ink and tap Copy first."
             return
         }
-        let move = Selection.offset(of: ink.bounds, toCenter: canvas.visibleCenter)
+        let id = pages[index].id
+        let move = Selection.offset(of: ink.bounds, toCenter: view.visibleCenter(on: id))
         let moved = ink.transformed(using: CGAffineTransform(translationX: move.dx, y: move.dy))
-        change(ink: canvas.drawing.appending(moved))
+        change(id, ink: self.ink(of: id).appending(moved))
     }
 
     // MARK: Files
@@ -485,7 +555,8 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         }
     }
 
-    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+    private func inkChanged(_ id: UUID) {
+        unsaved.insert(id)
         pendingSave?.cancel()
         status = "Not saved"
         pendingSave = Task { [weak self] in
@@ -496,20 +567,27 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     }
 
     func saveNow() {
-        // No pending save means that the file already matches the canvas.
-        guard pendingSave != nil else { return }
         pendingSave?.cancel()
         pendingSave = nil
-        let id = pages[index].id
+        for id in unsaved { save(id) }
+    }
+
+    /// Returns false if the ink is only on the screen.
+    @discardableResult
+    private func save(_ id: UUID) -> Bool {
+        guard unsaved.contains(id), let ink = view.ink(of: id) else { return true }
         // A page that has no ink and never had ink needs no file.
-        if canvas.drawing.strokes.isEmpty, !FileManager.default.fileExists(atPath: inkURL(id).path) {
-            status = "Saved"
-            return
+        if !ink.strokes.isEmpty || FileManager.default.fileExists(atPath: inkURL(id).path) {
+            let data = ink.dataRepresentation()
+            // Opening a page can also cause a save. Do not back up a page that did not change.
+            if data != (try? Data(contentsOf: inkURL(id))) {
+                guard write(data, to: inkURL(id)) else { return false }
+                pageChanged(id)
+            }
         }
-        let data = canvas.drawing.dataRepresentation()
-        // Opening a page can also cause a save. Do not back up a page that did not change.
-        if data != (try? Data(contentsOf: inkURL(id))) { pageChanged(id) }
-        write(data, to: inkURL(id))
+        unsaved.remove(id)
+        if unsaved.isEmpty { status = "Saved" }
+        return true
     }
 
     private func saveLibrary() {
@@ -597,11 +675,12 @@ extension Notebook {
         if ProcessInfo.processInfo.arguments.contains("--sample-pdf") { samplePDF() }
         guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
         let strokes = [150.0, 400.0, 1000.0].map(sampleStroke)
-        canvas.drawing = PKDrawing(strokes: strokes)
-        canvasViewDrawingDidChange(canvas)
+        setInk(PKDrawing(strokes: strokes), of: pages[index].id)
         // Immediately, so that the app does not have the list of models yet.
         ask(.continue)
     }
+
+    private var openInk: PKDrawing { ink(of: pages[index].id) }
 
     private func sampleStroke(top: Double) -> PKStroke {
         let points = (0..<120).map { i in
@@ -612,7 +691,7 @@ extension Notebook {
             )
         }
         return PKStroke(
-            ink: PKInk(.pen, color: .black),
+            ink: PKInk(Pencil.ink, color: .black),
             path: PKStrokePath(controlPoints: points, creationDate: Date())
         )
     }
@@ -622,36 +701,37 @@ extension Notebook {
         let area = CGRect(x: 80, y: 100, width: 520, height: 110)
         Task {
             try? await Task.sleep(for: .seconds(2))
+            let page = pages[index].id
             pickArea()
-            canvas.circleForTest(area)
+            view.circleForTest(area, on: page)
             try? await Task.sleep(for: .seconds(10))
             cancelPicking()
-            var counts = [canvas.drawing.strokes.count]
-            copy(area)
+            var counts = [openInk.strokes.count]
+            copy(area, on: page)
             paste()
-            counts.append(canvas.drawing.strokes.count)
+            counts.append(openInk.strokes.count)
             try? await Task.sleep(for: .seconds(5))
-            canvas.undoManager?.undo()
-            counts.append(canvas.drawing.strokes.count)
+            undo()
+            counts.append(openInk.strokes.count)
             let picture = UIPasteboard.general.data(forPasteboardType: "public.png")?.count ?? 0
             // Cut the first line and its note, then undo, redo and undo. Each result is ink/notes.
             var steps: [String] = []
             let actions: [() -> Void] = [
-                { self.cut(CGRect(x: 80, y: 100, width: 520, height: 180)) },
-                { self.canvas.undoManager?.undo() },
-                { self.canvas.undoManager?.redo() },
-                { self.canvas.undoManager?.undo() }
+                { self.cut(CGRect(x: 80, y: 100, width: 520, height: 180), on: page) },
+                { self.undo() },
+                { self.redo() },
+                { self.undo() }
             ]
             for action in actions {
                 action()
-                steps.append("\(canvas.drawing.strokes.count)/\(pages[index].notes.count)")
+                steps.append("\(openInk.strokes.count)/\(pages[index].notes.count)")
                 // Undo joins changes that occur at the same moment.
                 try? await Task.sleep(for: .seconds(1))
             }
             let result = counts.map(String.init).joined(separator: " ") + (picture > 1000 ? " picture" : "")
                 + " cut " + steps.joined(separator: " ")
                 + " \(NoteStyle.font.fontName)"
-                + (canvas.menuIsOpen ? " menu still open" : "")
+                + (view.menuIsOpen ? " menu still open" : "")
             write(Data(result.utf8), to: .documentsDirectory.appending(path: "select-test.txt"))
 
             // Explain an area, continue with no new ink, then continue with one new line.
@@ -659,7 +739,7 @@ extension Notebook {
             await waitForAnswer()
             ask(.continue)
             await waitForAnswer()
-            canvas.drawing.strokes.append(sampleStroke(top: 1200))
+            setInk(openInk.appending(PKDrawing(strokes: [sampleStroke(top: 1200)])), of: page)
             ask(.continue)
             await waitForAnswer()
         }
@@ -678,17 +758,19 @@ extension Notebook {
             let text = sheet(for: pages[0])?.textLines ?? []
             let covered = pages[0].notes.contains { note in text.contains { $0.intersects(note.frame) } }
             results.append(covered ? "a note covers text" : "\(text.count) lines free")
-            canvas.drawing = PKDrawing(strokes: [sampleStroke(top: 1000)])
-            canvasViewDrawingDidChange(canvas)
+            setInk(PKDrawing(strokes: [sampleStroke(top: 1000)]), of: pages[0].id)
             try? await Task.sleep(for: .seconds(10)) // Screenshot of page 1.
             showPage(2)
             try? await Task.sleep(for: .seconds(8)) // Screenshot of the turned page.
             showPage(1)
+            // The app must save this ink when the tab changes immediately after it.
+            setInk(PKDrawing(strokes: [sampleStroke(top: 900)]), of: pages[1].id)
             let (book, other) = (library.current, library.tabs[0])
             openDocument(other)
             results.append("notebook page \(index + 1)")
             openDocument(book)
             results.append("book page \(index + 1)")
+            results.append("strokes \(openInk.strokes.count)")
             let files = pages.map { FileManager.default.fileExists(atPath: inkURL($0.id).path) ? "1" : "0" }
             results.append("ink files \(files.joined())")
             let export = exportPDF().flatMap { PDFDocument(url: $0) }
@@ -698,6 +780,11 @@ extension Notebook {
             }
             results.append(export?.page(at: 0)?.string?.contains("Demo note") == true ? "with note" : "no note")
             write(Data(results.joined(separator: ", ").utf8), to: .documentsDirectory.appending(path: "pdf-test.txt"))
+            try? await Task.sleep(for: .seconds(6)) // Screenshot of the slide.
+            let down = view.scrollForTest(pages: 1).map { "\($0 + 1)" } ?? "none"
+            let up = view.scrollForTest(pages: -2).map { "\($0 + 1)" } ?? "none"
+            let scroll = "scroll to \(down), \(up), open page \(index + 1), \(view.zoomOutForTest()) pages on the screen"
+            write(Data(scroll.utf8), to: .documentsDirectory.appending(path: "scroll-test.txt"))
         }
     }
 

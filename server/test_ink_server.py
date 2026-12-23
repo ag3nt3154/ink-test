@@ -11,7 +11,7 @@ import pytest
 import ink_server as srv
 
 PNG = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 640, 480) + b"rest"
-NOTE = {"text": "x = 6", "box": [1, 2, 3, 4]}
+NOTE = {"title": "Equation", "text": "x = 6", "box": [1, 2, 3, 4]}
 
 
 @pytest.fixture
@@ -181,7 +181,8 @@ def test_continue_tells_which_ink_is_new():
 @pytest.mark.parametrize("result", [
     {"type": "result", "is_error": True, "result": "Failed to authenticate"},
     {"type": "result", "is_error": False, "result": "no notes here"},
-    {"type": "result", "is_error": False, "structured_output": {"notes": [{"text": "a", "box": [1, 2]}]}},
+    {"type": "result", "is_error": False, "structured_output": {"notes": [NOTE | {"box": [1, 2]}]}},
+    {"type": "result", "is_error": False, "structured_output": {"notes": [NOTE | {"title": 5}]}},
     {"type": "system"},
 ])
 def test_claude_code_failures_raise(monkeypatch, result):

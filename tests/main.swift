@@ -54,6 +54,10 @@ check(migrated.documents.count == 1 && migrated.document.pages.count == 2, "old 
 check(migrated.document.pages[0].id.uuidString == "9D42B19C-D4F0-4A0D-80EE-ACB43966D2EF"
       && migrated.document.pages[0].notes.first?.text == "x = 6"
       && migrated.document.pages[0].answered != nil, "an old page keeps its id and its notes")
+let oldNote = migrated.document.pages[0].notes[0]
+check(oldNote.title == nil && oldNote.fullText == "x = 6", "an old note has no title")
+check(migrated.page(ofNote: oldNote.id)?.id == migrated.document.pages[0].id, "the page of a note is found")
+check(AINote(title: "Answer", text: "x = 6", x: 0, y: 0).fullText == "Answer\nx = 6", "a copied note has its title")
 check(!migrated.document.isPDF && migrated.tabs == [migrated.current], "the first notebook is open")
 check((try? Library(data: Data("{broken".utf8))) == nil, "a damaged file is an error")
 check(try Library(data: Data("[]".utf8)).document.pages.count == 1, "an empty old file gives one page")
@@ -102,8 +106,51 @@ let tall = PDFPlacement.rect(for: CGSize(width: 100, height: 1000))
 check(tall.height == 1448 && abs(tall.midX - 512) < 0.01, "a tall page is in the center")
 check(PDFPlacement.rect(for: .zero) == PageGeometry.rect, "an empty page size is accepted")
 
+// Scroll and zoom through all pages
+var stack = PageStack()
+stack.count = 5
+stack.resize(to: CGSize(width: 1024, height: 1200))
+func screen(_ y: CGFloat, x: CGFloat = 0) -> CGRect { CGRect(origin: CGPoint(x: x, y: y), size: stack.viewport) }
+check(stack.zoom == 1 && stack.frame(1).minY == 1464, "a page is as wide as the screen at first")
+check(stack.contentSize == CGSize(width: 1024, height: 5 * 1448 + 4 * 16), "all pages are in the scroll area")
+check(stack.pages(in: screen(0)) == 0...0 && stack.pages(in: screen(1000)) == 0...1, "the pages on the screen")
+check(stack.pages(in: screen(0), more: 1) == 0...1 && stack.pages(in: screen(7000), more: 2) == 2...4,
+      "pages near the screen are ready")
+check(stack.pages(in: screen(-300)) == 0...0 && stack.pages(in: screen(99999)) == 4...4, "a pull past the end is safe")
+check(stack.current(in: screen(700)) == 0 && stack.current(in: screen(1000)) == 1, "the page at the center is open")
+check(stack.current(in: screen(-50)) == 0 && stack.current(in: screen(7304 - 1200)) == 4, "the first and the last page")
+for zoom in [0.4, 1, 2.7] as [CGFloat] {
+    stack.zoom = zoom
+    var covered = true, small = true
+    for y in stride(from: CGFloat(0), to: stack.contentSize.height, by: 97) {
+        let seen = screen(y, x: max(0, stack.contentSize.width - 1024) / 2)
+        for i in stack.pages(in: seen) {
+            let page = stack.frame(i)
+            let window = stack.window(i, in: seen).offsetBy(dx: page.minX, dy: page.minY)
+            let visible = page.intersection(seen)
+            covered = covered && (visible.isNull || window.insetBy(dx: -0.01, dy: -0.01).contains(visible))
+            small = small && window.width <= 1024 && window.height <= 1200
+                && page.insetBy(dx: -0.01, dy: -0.01).contains(window)
+        }
+    }
+    check(covered, "the canvas covers the visible part of each page at zoom \(zoom)")
+    check(small, "the canvas is never larger than the screen at zoom \(zoom)")
+}
+stack.zoom = stack.limited(0)
+check(stack.frame(1).maxY < 1200 && stack.frame(0).midX == 512, "two full pages fit, in the center")
+check(stack.limited(99) == 3, "there is a largest zoom")
+let held = stack.point(at: CGPoint(x: 600, y: 500))
+stack.zoom = 2
+check(abs(stack.point(at: stack.place(of: held)).y - held.y) < 0.001 && stack.place(of: held).x == held.x * 2,
+      "a point stays below the fingers")
+stack.resize(to: CGSize(width: 1366, height: 900))
+check(abs(stack.zoom - 2 * 1366 / 1024) < 0.001, "after a turn of the iPad the page has the same part of the width")
+stack.count = 1
+stack.zoom = stack.limited(0)
+check(stack.current(in: screen(0)) == nil, "no page change if all pages are on the screen")
+
 // Ruled paper
-check(abs(RuledPaper.spacing - 34.13) < 0.1, "lines are 7 mm apart on A4 paper")
+check(abs(RuledPaper.spacing - 29.26) < 0.1, "lines are 6 mm apart on A4 paper")
 check(RuledPaper.lines.allSatisfy { $0 > 0 && $0 < PageGeometry.size.height }, "all lines are on the page")
 check(RuledPaper.lines.count > 30, "the page is full of lines")
 

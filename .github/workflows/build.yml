@@ -137,19 +137,25 @@ jobs:
           cat "$DATA/pdf-test.txt"
           cp "$DATA"/document-*.pdf "$OUT/sample-book.pdf"
           cp "$DATA/../tmp/Sample book.pdf" "$OUT/export.pdf"
-          test "$(cat "$DATA/pdf-test.txt")" = "pages 3, tabs 2, notes 2, 10 lines free, notebook page 1, book page 2, ink files 100, export 3, with text, with text, with text, with note"
+          test "$(cat "$DATA/pdf-test.txt")" = "pages 3, tabs 2, notes 2, 10 lines free, notebook page 1, book page 2, strokes 1, ink files 110, export 3, with text, with text, with text, with note"
+          sleep 2
           xcrun simctl io "$UDID" screenshot "$OUT/8-slide.png"
+          for i in $(seq 10); do test -f "$DATA/scroll-test.txt" && break; sleep 2; done
+          cat "$DATA/scroll-test.txt"
+          test "$(cat "$DATA/scroll-test.txt")" = "scroll to 3, 1, open page 1, 2 pages on the screen"
+          sleep 2
+          xcrun simctl io "$UDID" screenshot "$OUT/10-zoomed-out.png"
           BOOK=$(jq -r '.documents[1].id' "$DATA/library.json")
           PAGE=$(jq -r '.documents[1].pages[0].id' "$DATA/library.json")
           for i in $(seq 20); do
-            test -f "$BACKUP/documents/$BOOK/source.pdf" && test -f "$BACKUP/pdf/Sample book/Page 001.pdf" && break
+            test -f "$BACKUP/documents/$BOOK/source.pdf" && test -f "$BACKUP/pdf/Sample book/Page 002.pdf" && break
             sleep 2
           done
           find "$BACKUP" -type f | sort
           cmp "$DATA/document-$BOOK.pdf" "$BACKUP/documents/$BOOK/source.pdf"
           cp "$BACKUP/pdf/Sample book/Page 001.pdf" "$OUT/backup-book-page.pdf"
-          # Only the page that the user wrote on is in the backup.
-          test "$(ls "$BACKUP/pdf/Sample book" | wc -l | tr -d ' ')" = 1
+          # Only the two pages that the user wrote on are in the backup.
+          test "$(ls "$BACKUP/pdf/Sample book" | wc -l | tr -d ' ')" = 2
           jq -c '[.documents[] | {id, name, pages: [.pages[].id]}]' "$DATA/library.json" > "$RUNNER_TEMP/before.json"
           xcrun simctl uninstall "$UDID" "$BUNDLE_ID"
           xcrun simctl install "$UDID" "$APP"

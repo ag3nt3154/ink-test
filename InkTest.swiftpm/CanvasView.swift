@@ -31,94 +31,6 @@ final class PaperView: UIView {
     required init?(coder: NSCoder) { fatalError("Not used") }
 }
 
-/// One page of paper: the lines, the ink, the AI notes above it, and the area picker above all.
-final class InkCanvasView: PKCanvasView {
-    let notesLayer = NotesLayer(frame: PageGeometry.rect)
-    let paper = PaperView(frame: PageGeometry.rect)
-    private let areaPicker = AreaPicker(frame: PageGeometry.rect)
-    private let toolPicker = PKToolPicker()
-    private var fittedWidth: CGFloat = 0
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        overrideUserInterfaceStyle = .light
-        backgroundColor = .clear // Shows the paper below the ink.
-        isOpaque = false
-        contentInset.bottom = 120 // Lets the end of the page move above the tool picker.
-        insertSubview(paper, at: 0)
-        addSubview(notesLayer)
-        addSubview(areaPicker)
-        let layers: [(UIView, CGFloat)] = [(paper, -10), (notesLayer, 10), (areaPicker, 11)]
-        for (view, height) in layers {
-            view.layer.anchorPoint = .zero
-            view.layer.position = .zero
-            view.layer.zPosition = height
-        }
-        areaPicker.isHidden = true
-    }
-
-    required init?(coder: NSCoder) { fatalError("Not used") }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        guard window != nil else { return }
-        toolPicker.setVisible(true, forFirstResponder: self)
-        toolPicker.addObserver(self)
-        becomeFirstResponder()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if bounds.width > 0, bounds.width != fittedWidth {
-            fittedWidth = bounds.width
-            let fit = bounds.width / PageGeometry.size.width
-            minimumZoomScale = fit
-            maximumZoomScale = fit * 3
-            zoomScale = fit
-            contentSize = CGSize(width: bounds.width, height: PageGeometry.size.height * fit)
-        }
-        // Layout runs on each zoom step, so the notes follow the ink.
-        let zoom = CGAffineTransform(scaleX: zoomScale, y: zoomScale)
-        if notesLayer.transform != zoom {
-            paper.transform = zoom
-            notesLayer.transform = zoom
-            areaPicker.transform = zoom
-        }
-    }
-
-    /// The user circles an area and then selects one of the actions.
-    func pickArea(_ actions: [AreaPicker.Action], ended: @escaping () -> Void) {
-        setPicking(true)
-        areaPicker.actions = actions
-        areaPicker.onEnd = { [weak self] in
-            self?.setPicking(false)
-            ended()
-        }
-    }
-
-    /// The center of the part of the page that is on the screen.
-    var visibleCenter: CGPoint {
-        CGPoint(x: bounds.midX / zoomScale, y: bounds.midY / zoomScale)
-    }
-
-    #if targetEnvironment(simulator)
-    func circleForTest(_ area: CGRect) { areaPicker.finish(area) }
-    var menuIsOpen: Bool { areaPicker.menuIsOpen }
-    #endif
-
-    func cancelPicking() {
-        setPicking(false)
-    }
-
-    private func setPicking(_ picking: Bool) {
-        if !picking { areaPicker.closeMenu() }
-        areaPicker.reset()
-        areaPicker.isHidden = !picking
-        drawingGestureRecognizer.isEnabled = !picking
-        isScrollEnabled = !picking
-    }
-}
-
 /// The user draws a circle around an area, and then a menu shows what to do with it.
 final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
     struct Action {
@@ -244,10 +156,10 @@ final class NotesLayer: UIView {
 private final class NoteView: UIView, UIGestureRecognizerDelegate {
     var onMove: ((CGPoint) -> Void)?
     var onTap: (() -> Void)?
-    private let text: String
+    private let note: AINote
 
     init(note: AINote) {
-        text = note.text
+        self.note = note
         super.init(frame: note.frame)
         isOpaque = false
         layer.shadowColor = UIColor(red: 0.12, green: 0.16, blue: 0.27, alpha: 1).cgColor
@@ -257,7 +169,7 @@ private final class NoteView: UIView, UIGestureRecognizerDelegate {
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: NoteStyle.cornerRadius).cgPath
         contentScaleFactor = 6 // Keeps the text sharp when the user zooms in.
         isAccessibilityElement = true
-        accessibilityLabel = "AI note: \(note.text)"
+        accessibilityLabel = "AI note: \(note.fullText)"
         for gesture in [
             UIPanGestureRecognizer(target: self, action: #selector(drag)),
             UITapGestureRecognizer(target: self, action: #selector(tap))
@@ -270,7 +182,7 @@ private final class NoteView: UIView, UIGestureRecognizerDelegate {
     required init?(coder: NSCoder) { fatalError("Not used") }
 
     override func draw(_ rect: CGRect) {
-        NoteStyle.draw(text, in: bounds)
+        NoteStyle.draw(note, in: bounds)
     }
 
     @objc private func tap() { onTap?() }
@@ -293,12 +205,12 @@ private final class NoteView: UIView, UIGestureRecognizerDelegate {
 }
 
 struct CanvasView: UIViewRepresentable {
-    let canvas: InkCanvasView
+    let view: PagesView
     let fingerDraws: Bool
 
-    func makeUIView(context: Context) -> InkCanvasView { canvas }
+    func makeUIView(context: Context) -> PagesView { view }
 
-    func updateUIView(_ view: InkCanvasView, context: Context) {
-        view.drawingPolicy = fingerDraws ? .anyInput : .pencilOnly
+    func updateUIView(_ view: PagesView, context: Context) {
+        if view.fingerDraws != fingerDraws { view.fingerDraws = fingerDraws }
     }
 }
