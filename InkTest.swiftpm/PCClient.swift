@@ -43,11 +43,16 @@ struct PCClient {
         var area: [Double]?
         /// Places of new ink in `image`. Nil if the page had no answer before.
         var newInk: [[Double]]?
+        /// Printed text that the user selected in `image`.
+        var text: String?
         var model: String?
         var effort: String?
     }
 
     private struct ServerError: Decodable { let error: String }
+
+    /// The PC accepts at most this number of characters.
+    static let maxText = 20_000
 
     let address: String
     let code: String

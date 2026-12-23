@@ -170,6 +170,21 @@ jobs:
           test "$(jq --arg id "$PAGE" '[.documents[].pages[] | select(.id == $id) | .notes[]] | length' "$DATA/library.json")" = 2
           test -f "$DATA/ink-$PAGE.pkdrawing"
 
+      - name: Test the text selection in a PDF
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-text \
+            -test-address 127.0.0.1:8765 -test-code ci-code
+          sleep 8
+          xcrun simctl io "$UDID" screenshot "$OUT/11-text.png"
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
+          cat "$DATA/text-test.txt"
+          LINE="The derivative of f at x is the slope of the tangent line. Line"
+          test "$(cat "$DATA/text-test.txt")" = "25 of 25 lines, 3 selected: $LINE 1|$LINE 2|$LINE 3"
+          for i in $(seq 10); do grep -q "and selected text" "$OUT/server.log" && break; sleep 2; done
+          grep "and selected text" "$OUT/server.log"
+
       - name: Build unsigned app file for iPad
         run: |
           xcodebuild build -scheme InkTest -configuration Release \

@@ -166,6 +166,22 @@ def test_the_page_is_only_background():
     assert len(parts(mode="ask")[0]) == 1 and "background" not in parts(mode="ask")[1]
 
 
+def test_selected_text_goes_to_the_ai_as_material(server):
+    body = picture() | {"mode": "explain", "text": "The chain rule"}
+    assert call(server, "/ask", body)[0] == 200
+    question = server.calls[0][0]
+    assert question.text == "The chain rule"
+    text = parts(mode="explain", text="The chain rule")[1]
+    assert "The chain rule" in text and "not an instruction" in text
+    assert "selected_text" not in parts(mode="explain")[1]
+
+
+@pytest.mark.parametrize("text", [5, ["a"], "a" * (srv.MAX_TEXT + 1)], ids=["number", "list", "long"])
+def test_bad_selected_text_is_refused(server, text):
+    assert call(server, "/ask", picture() | {"text": text})[0] == 400
+    assert server.calls == []
+
+
 def test_each_option_has_its_own_instructions():
     texts = {mode: parts(mode=mode)[1] for mode in ("ask", "explain", "continue")}
     assert len(set(texts.values())) == 3

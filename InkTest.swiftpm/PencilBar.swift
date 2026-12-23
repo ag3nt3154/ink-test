@@ -1,7 +1,7 @@
 import PencilKit
 import SwiftUI
 
-/// What the Pencil does now: one pencil in three colors, or the eraser.
+/// What the Pencil does now: it writes in one of three colors, erases, or selects PDF text.
 struct Pencil: Equatable {
     enum Color: String, CaseIterable {
         case black, blue, red
@@ -24,12 +24,14 @@ struct Pencil: Equatable {
         return min(max(ink.defaultWidth * 1.5, range.lowerBound), range.upperBound)
     }()
 
+    enum Mode { case write, erase, selectText }
+
     var color = Color.black
-    var erasing = false
+    var mode = Mode.write
 
     var tool: PKTool {
         // The eraser removes full strokes.
-        erasing ? PKEraserTool(.vector) : PKInkingTool(Self.ink, color: color.value, width: Self.width)
+        mode == .erase ? PKEraserTool(.vector) : PKInkingTool(Self.ink, color: color.value, width: Self.width)
     }
 }
 
@@ -86,10 +88,16 @@ struct PencilBar: View {
                     Button { notebook.pencil = Pencil(color: color) } label: { dot(color) }
                         .accessibilityLabel("Pencil, \(color.rawValue)")
                 }
-                Button { notebook.pencil.erasing = true } label: {
-                    icon("eraser", selected: notebook.pencil.erasing)
+                Button { notebook.pencil.mode = .erase } label: {
+                    icon("eraser", selected: notebook.pencil.mode == .erase)
                 }
                 .accessibilityLabel("Eraser")
+                if notebook.library.document.isPDF {
+                    Button { notebook.pencil.mode = .selectText } label: {
+                        icon("text.cursor", selected: notebook.pencil.mode == .selectText)
+                    }
+                    .accessibilityLabel("Select text")
+                }
                 Button { notebook.undo() } label: { icon("arrow.uturn.backward") }
                     .disabled(!notebook.canUndo)
                     .accessibilityLabel("Undo")
@@ -137,7 +145,11 @@ struct PencilBar: View {
     }
 
     @ViewBuilder private var toolIcon: some View {
-        if notebook.pencil.erasing { icon("eraser", selected: true) } else { dot(notebook.pencil.color) }
+        switch notebook.pencil.mode {
+        case .write: dot(notebook.pencil.color)
+        case .erase: icon("eraser", selected: true)
+        case .selectText: icon("text.cursor", selected: true)
+        }
     }
 
     private func icon(_ name: String, selected: Bool = false, color: Color = .primary) -> some View {

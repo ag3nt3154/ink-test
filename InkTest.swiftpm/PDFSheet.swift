@@ -31,19 +31,64 @@ struct PDFSheet {
         context.restoreGState()
     }
 
+    /// Some printed text, and the place of each of its lines on our page.
+    struct Text {
+        let string: String
+        let lines: [CGRect]
+        var bounds: CGRect { lines.reduce(CGRect.null) { $0.union($1) } }
+    }
+
     /// The lines of text on our page. A scanned PDF has none.
     var textLines: [CGRect] {
+        locked { page.selection(for: page.bounds(for: .cropBox)).map(lines) ?? [] }
+    }
+
+    /// The text between two points, in reading order.
+    func text(from start: CGPoint, to end: CGPoint) -> Text? {
+        locked { text(page.selection(from: pdfPoint(start), to: pdfPoint(end))) }
+    }
+
+    func line(at point: CGPoint) -> Text? {
+        locked { text(page.selectionForLine(at: pdfPoint(point))) }
+    }
+
+    private func locked<T>(_ work: () -> T?) -> T? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        return work()
+    }
+
+    private func locked<T>(_ work: () -> [T]) -> [T] {
         guard size.width > 0, size.height > 0 else { return [] }
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        return work()
+    }
+
+    private func text(_ selection: PDFSelection?) -> Text? {
+        guard let selection, let string = selection.string,
+              !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return Text(string: string, lines: lines(selection))
+    }
+
+    private func lines(_ selection: PDFSelection) -> [CGRect] {
         let toBox = page.transform(for: .cropBox)
-        let all = page.selection(for: page.bounds(for: .cropBox))?.selectionsByLine() ?? []
-        return all.map { line in
+        let scale = rect.width / size.width
+        return selection.selectionsByLine().map { line in
             let box = line.bounds(for: page).applying(toBox)
-            let scale = rect.width / size.width
             return CGRect(
                 x: rect.minX + box.minX * scale, y: rect.maxY - box.maxY * scale,
                 width: box.width * scale, height: box.height * scale
             )
         }.filter { !$0.isEmpty }
+    }
+
+    /// Changes a point on our page to a point in the PDF. The PDF page can be turned.
+    private func pdfPoint(_ point: CGPoint) -> CGPoint {
+        let scale = rect.width / size.width
+        return CGPoint(x: (point.x - rect.minX) / scale, y: (rect.maxY - point.y) / scale)
+            .applying(page.transform(for: .cropBox).inverted())
     }
 }
 

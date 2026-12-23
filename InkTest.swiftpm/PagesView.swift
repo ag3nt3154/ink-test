@@ -6,6 +6,7 @@ final class PageView: UIView, PKCanvasViewDelegate {
     let canvas = PKCanvasView()
     let notesLayer = NotesLayer(frame: PageGeometry.rect)
     let areaPicker = AreaPicker(frame: PageGeometry.rect)
+    let selector: TextSelector
     private let paper = PaperView(frame: PageGeometry.rect)
     /// The user changed the ink here, so there are undo steps for this page.
     var edited = false
@@ -14,6 +15,7 @@ final class PageView: UIView, PKCanvasViewDelegate {
 
     init(id: UUID, content: PageContent) {
         self.id = id
+        selector = TextSelector(sheet: content.sheet)
         super.init(frame: PageGeometry.rect)
         overrideUserInterfaceStyle = .light
         paper.show(content.sheet)
@@ -24,12 +26,15 @@ final class PageView: UIView, PKCanvasViewDelegate {
         if !content.ink.strokes.isEmpty { canvas.drawing = content.ink }
         canvas.delegate = self
         notesLayer.show(content.notes)
-        for view in [paper, canvas, notesLayer, areaPicker] { addSubview(view) }
-        for view in [paper, notesLayer, areaPicker] {
+        // The selector is below the notes, so that the user can still tap a note.
+        for view in [paper, canvas, selector, notesLayer, areaPicker] { addSubview(view) }
+        for view in [paper, selector, notesLayer, areaPicker] {
             view.layer.anchorPoint = .zero
             view.layer.position = .zero
         }
         areaPicker.isHidden = true
+        selector.isHidden = true
+        selector.onStart = { [weak self] in self?.onToolStart?() }
     }
 
     required init?(coder: NSCoder) { fatalError("Not used") }
@@ -39,7 +44,7 @@ final class PageView: UIView, PKCanvasViewDelegate {
     func layout(zoom: CGFloat, window: CGRect) {
         let scale = CGAffineTransform(scaleX: zoom, y: zoom)
         if paper.transform != scale {
-            for view in [paper, notesLayer, areaPicker] { view.transform = scale }
+            for view in [paper, selector, notesLayer, areaPicker] { view.transform = scale }
             paper.zoomChanged(to: zoom)
         }
         if canvas.frame != window { canvas.frame = window }
@@ -60,6 +65,11 @@ final class PageView: UIView, PKCanvasViewDelegate {
         areaPicker.reset()
         areaPicker.isHidden = !picking
         canvas.drawingGestureRecognizer.isEnabled = !picking
+    }
+
+    func setSelecting(_ selecting: Bool) {
+        if !selecting { selector.clear() }
+        selector.isHidden = !selecting
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { onInkChange?() }
@@ -87,9 +97,18 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
     var tool: PKTool = PKInkingTool(.pencil) {
         didSet { live.values.forEach { $0.canvas.tool = tool } }
     }
+    /// The Pencil selects the text of a PDF and does not write.
+    var selectsText = false {
+        didSet { if selectsText != oldValue { live.values.forEach { $0.setSelecting(selectsText) } } }
+    }
+    var textActions: ((UUID) -> [TextSelector.Action])?
+    var onNoText: (() -> Void)?
     var fingerDraws = false {
         didSet {
-            live.values.forEach { $0.canvas.drawingPolicy = policy }
+            live.values.forEach {
+                $0.canvas.drawingPolicy = policy
+                $0.selector.fingerSelects = fingerDraws
+            }
             panGestureRecognizer.minimumNumberOfTouches = fingerDraws ? 2 : 1
         }
     }
@@ -216,6 +235,8 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         page.onInkChange = { [weak self] in self?.onInkChange?(id) }
         page.onToolStart = { [weak self] in
             guard let self else { return }
+            // Only one page at a time has selected text.
+            for other in live.values where other.id != id && other.selector.selected != nil { other.selector.clear() }
             // A resting hand must not move the page while the Pencil writes.
             for gesture in [panGestureRecognizer, pinch] {
                 gesture.isEnabled = false
@@ -225,6 +246,10 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         }
         page.notesLayer.onMove = { [weak self] in self?.onMoveNote?($0, $1) }
         page.notesLayer.onTap = { [weak self] in self?.onTapNote?($0) }
+        page.selector.fingerSelects = fingerDraws
+        page.selector.actions = textActions?(id) ?? []
+        page.selector.onNoText = { [weak self] in self?.onNoText?() }
+        page.setSelecting(selectsText)
         live[id] = page
         insertSubview(page, at: 0)
         if pickActions != nil { startPicking(page) }
@@ -253,7 +278,7 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         let writing = live.values.contains {
-            [.began, .changed].contains($0.canvas.drawingGestureRecognizer.state)
+            [.began, .changed].contains($0.canvas.drawingGestureRecognizer.state) || $0.selector.isSelecting
         }
         if writing, gesture === panGestureRecognizer || gesture === pinch { return false }
         return super.gestureRecognizerShouldBegin(gesture)
@@ -339,6 +364,12 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
 
     #if targetEnvironment(simulator)
     func circleForTest(_ area: CGRect, on id: UUID) { live[id]?.areaPicker.finish(area) }
+    func selectTextForTest(from: CGPoint, to: CGPoint, on id: UUID) -> PDFSheet.Text? {
+        live[id]?.selector.select(from: from, to: to)
+        live[id]?.selector.showMenu()
+        return live[id]?.selector.selected
+    }
+
     var menuIsOpen: Bool { live.values.contains { $0.areaPicker.menuIsOpen } }
 
     /// Zooms out completely and returns the number of pages that are fully on the screen.

@@ -64,6 +64,12 @@ built in version 0.9, and they work on the iPad (user, 2026-12-23).
   select 14 to 20 in the More menu.
 - **Ruled lines** are 6 mm apart. Old ink does not move with the lines.
 
+- **Text select tool for PDFs** (asked for by the user on 2026-12-23): a button in the pencil
+  bar, only while a PDF is open. The Pencil pulls over the text, line by line in reading order,
+  and a tap selects one line. A finger still scrolls. The menu has Copy (text, not a picture)
+  and Explain, which also sends the exact text to Claude. A scanned page has no text, so the
+  app tells the user to use the circle tool. The parts are `TextSelector` and `PDFSheet.text`.
+
 How the pages work:
 
 - Each page near the screen has its own `PKCanvasView`. A canvas as large as a page at full

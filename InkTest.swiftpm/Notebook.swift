@@ -31,6 +31,7 @@ final class Notebook: NSObject, ObservableObject {
     @Published var pencil = Notebook.savedPencil() {
         didSet {
             view.tool = pencil.tool
+            view.selectsText = pencil.mode == .selectText
             UserDefaults.standard.set(pencil.color.rawValue, forKey: "pencil-color")
             cancelPicking()
         }
@@ -100,7 +101,22 @@ final class Notebook: NSObject, ObservableObject {
             self?.editing = self?.library.page(ofNote: id)?.notes.first { $0.id == id }
         }
         view.onUndoCleared = { [weak self] in self?.undoChanged() }
-        view.onPencilTap = { [weak self] in self?.pencil.erasing.toggle() }
+        view.onPencilTap = { [weak self] in
+            guard let self else { return }
+            pencil.mode = pencil.mode == .write ? .erase : .write
+        }
+        view.textActions = { [weak self] page in
+            [
+                .init(title: "Copy", icon: "doc.on.doc") { UIPasteboard.general.string = $0.string },
+                .init(title: "Explain", icon: "lightbulb") {
+                    self?.ask(.explain, on: page, area: $0.bounds, text: $0.string)
+                }
+            ]
+        }
+        view.onNoText = { [weak self] in
+            self?.message = "This page has no text to select. A scanned page is only a picture. "
+                + "Use the circle tool for it."
+        }
         for name in [
             Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange
         ] {
@@ -187,6 +203,8 @@ final class Notebook: NSObject, ObservableObject {
     }
 
     private func showDocument() {
+        // A notebook has no printed text.
+        if !library.document.isPDF, pencil.mode == .selectText { pencil.mode = .write }
         view.show(pages.map(\.id), index: index)
         updateUndo()
         if library.document.isPDF, pdf(of: library.current) == nil {
@@ -382,7 +400,7 @@ final class Notebook: NSObject, ObservableObject {
     }
 
     /// The page is the memory of the AI, so each request also shows the full page.
-    func ask(_ mode: PCClient.Mode, on id: UUID? = nil, area: CGRect? = nil) {
+    func ask(_ mode: PCClient.Mode, on id: UUID? = nil, area: CGRect? = nil, text: String? = nil) {
         guard ready() else { return }
         let page = id.flatMap { library[page: $0] } ?? pages[index]
         let area = (area ?? PageGeometry.rect).insetBy(dx: -12, dy: -12)
@@ -402,6 +420,7 @@ final class Notebook: NSObject, ObservableObject {
             [rect.minX, rect.minY, rect.maxX, rect.maxY].map { $0 * scale }
         }
         var question = PCClient.Question(mode: mode, image: picture(area, scale))
+        question.text = text.map { String($0.prefix(PCClient.maxText)) }
         if area != PageGeometry.rect {
             let pageScale = PictureScale.best(for: PageGeometry.size)
             question.page = picture(PageGeometry.rect, pageScale)
@@ -673,6 +692,7 @@ extension Notebook {
         }
         if ProcessInfo.processInfo.arguments.contains("--sample-select") { sampleSelect() }
         if ProcessInfo.processInfo.arguments.contains("--sample-pdf") { samplePDF() }
+        if ProcessInfo.processInfo.arguments.contains("--sample-text") { sampleText() }
         guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
         let strokes = [150.0, 400.0, 1000.0].map(sampleStroke)
         setInk(PKDrawing(strokes: strokes), of: pages[index].id)
@@ -788,6 +808,35 @@ extension Notebook {
                 + "\(Pencil.width), normal \(Pencil.ink.defaultWidth), range \(Pencil.ink.validWidthRange)"
             write(Data(widths.utf8), to: .documentsDirectory.appending(path: "pencil-test.txt"))
             write(Data(scroll.utf8), to: .documentsDirectory.appending(path: "scroll-test.txt"))
+        }
+    }
+
+    /// Selects three lines of the imported PDF, shows the menu, and explains them.
+    private func sampleText() {
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard let book = library.documents.first(where: \.isPDF) else { return }
+            openDocument(book.id)
+            showPage(0)
+            pencil.mode = .selectText
+            // Each line on a normal, a wide and a turned page must be at the place of its own touch.
+            var (found, all) = (0, 0)
+            for page in pages {
+                guard let sheet = sheet(for: page) else { continue }
+                for line in sheet.textLines {
+                    all += 1
+                    let hit = sheet.line(at: CGPoint(x: line.midX, y: line.midY))?.bounds ?? .zero
+                    if hit.insetBy(dx: -2, dy: -2).contains(line), line.insetBy(dx: -2, dy: -2).contains(hit) { found += 1 }
+                }
+            }
+            let text = view.selectTextForTest(
+                from: CGPoint(x: 118, y: 165), to: CGPoint(x: 900, y: 239), on: pages[0].id
+            )
+            let string = (text?.string ?? "nothing").split(separator: "\n").joined(separator: "|")
+            let result = "\(found) of \(all) lines, \(text?.lines.count ?? 0) selected: \(string)"
+            write(Data(result.utf8), to: .documentsDirectory.appending(path: "text-test.txt"))
+            try? await Task.sleep(for: .seconds(8)) // Screenshot.
+            if let text { ask(.explain, on: pages[0].id, area: text.bounds, text: text.string) }
         }
     }
 
