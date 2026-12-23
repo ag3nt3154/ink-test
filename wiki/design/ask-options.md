@@ -42,7 +42,7 @@ size, and the user can see what Claude knows.
 - The answer goes into the same note, as a short conversation below the first text.
 - Two buttons for frequent questions: "Simpler" and "Give an example".
 - Claude gets the note, its conversation and the page. Each request is a new session.
-- Build it together with the floating notes window, because a conversation needs to scroll.
+- Build it together with the notes that close to a dot, because a conversation needs to scroll.
 
 ## Quiz (direction from the user on 2026-12-23, not built)
 

@@ -89,10 +89,15 @@ How the pages work:
   tap on a note goes to its page.
 - AI notes as Markdown and not only plain text (idea of the user, 2026-12-23). Now the server
   prompt forbids Markdown, and `NoteStyle` draws plain text. Plan it together with LaTeX layout.
-- AI notes in a floating window above the page. The user can move it and collapse it (decided
-  by the user, 2026-12-23). The user refused one fixed panel together with the sidebar, and
-  numbered marks on the page. Still open: one window for all notes of the page, or one for
-  each note.
+- **AI notes that close to a dot** (user, 2026-12-23, after a drawing of two ideas: a floating
+  window, and a conversation that is embedded in the page). The user wants both in one:
+  - A note is a floating card at its own place on the page. The user can move it.
+  - It closes to a dot. Its place on the page stays reserved, and empty space there is fine.
+  - The user can select a note and ask more questions about it. The answers go into the same
+    note. See "Follow-up on a note" in [Ask, Explain and Continue](ask-options.md).
+  - Proposed, not decided: the reserved place keeps its first size, and a longer conversation
+    scrolls in the card, so ink never moves.
+  - The user refused one fixed panel together with the sidebar, and numbered marks.
 - LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
 ## Required tests
