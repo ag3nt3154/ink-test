@@ -413,6 +413,7 @@ extension Notebook {
             counts.append(canvas.drawing.strokes.count)
             let picture = UIPasteboard.general.data(forPasteboardType: "public.png")?.count ?? 0
             let result = counts.map(String.init).joined(separator: " ") + (picture > 1000 ? " picture" : "")
+                + (canvas.menuIsOpen ? " menu still open" : "")
             write(Data(result.utf8), to: .documentsDirectory.appending(path: "select-test.txt"))
         }
     }

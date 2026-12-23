@@ -100,6 +100,7 @@ final class InkCanvasView: PKCanvasView {
 
     #if targetEnvironment(simulator)
     func circleForTest(_ area: CGRect) { areaPicker.finish(area) }
+    var menuIsOpen: Bool { areaPicker.menuIsOpen }
     #endif
 
     func cancelPicking() {
@@ -107,6 +108,7 @@ final class InkCanvasView: PKCanvasView {
     }
 
     private func setPicking(_ picking: Bool) {
+        if !picking { areaPicker.closeMenu() }
         areaPicker.reset()
         areaPicker.isHidden = !picking
         drawingGestureRecognizer.isEnabled = !picking
@@ -124,6 +126,7 @@ final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
 
     var actions: [Action] = []
     var onEnd: (() -> Void)?
+    private(set) var menuIsOpen = false
     private var area = CGRect.zero
     private lazy var menu = UIEditMenuInteraction(delegate: self)
     private let path = UIBezierPath()
@@ -144,9 +147,14 @@ final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
 
     func finish(_ area: CGRect) {
         self.area = area
+        menuIsOpen = true
         menu.presentEditMenu(with: UIEditMenuConfiguration(
             identifier: nil, sourcePoint: CGPoint(x: area.midX, y: area.minY)
         ))
+    }
+
+    func closeMenu() {
+        if menuIsOpen { menu.dismissMenu() }
     }
 
     func editMenuInteraction(
@@ -170,6 +178,7 @@ final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
         _ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration,
         animator: any UIEditMenuInteractionAnimating
     ) {
+        menuIsOpen = false
         animator.addCompletion { [weak self] in self?.onEnd?() }
     }
 

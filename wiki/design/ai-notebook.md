@@ -42,6 +42,7 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
   install has one blank page, and this must not replace the old notebook.
 - The files of a deleted page stay in `pages/<id>/`. The PC also keeps up to 30 older
   versions of each page: at most one in 10 minutes, and always one before a large erase.
+- 2026-12-23: the GitHub Mac test deleted the app, installed it again and got the page back.
 - Restore only adds pages that are not on the iPad. It never changes a page that is there.
 - `pdf/Page 001.pdf` and so on are readable copies in page order. The server replaces them.
 
