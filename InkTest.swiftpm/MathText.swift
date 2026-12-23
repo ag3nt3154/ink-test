@@ -28,7 +28,7 @@ enum MathText {
         let characters = Array(text)
         var i = 0
         while i < characters.count {
-            let word = characters[i...].prefix { slanted($0) != nil }
+            let word = characters[i...].prefix(while: isGreek)
             if !word.isEmpty {
                 // One or two Greek letters are math. More are a Greek word.
                 for letter in word {
@@ -52,6 +52,10 @@ enum MathText {
 
     private static func pairs(_ from: String, _ to: String) -> [Character: Character] {
         Dictionary(uniqueKeysWithValues: zip(from, to))
+    }
+
+    private static func isGreek(_ character: Character) -> Bool {
+        character.unicodeScalars.first.map { (0x370...0x3FF).contains($0.value) } ?? false
     }
 
     /// α to ω have the same order in the slanted math letters.

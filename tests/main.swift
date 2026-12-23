@@ -81,7 +81,7 @@ check(MathText.pieces(of: "2α, ω") == [
     Piece(text: "2", style: .normal), Piece(text: "\u{1D6FC}", style: .math),
     Piece(text: ", ", style: .normal), Piece(text: "\u{1D714}", style: .math)
 ], "single Greek letters are math")
-check(MathText.pieces(of: "λόγος και") .allSatisfy { $0.style != .raised }, "Greek text is accepted")
+check(MathText.pieces(of: "λόγος") == [Piece(text: "λόγος", style: .normal)], "an accent does not split a Greek word")
 check(MathText.pieces(of: "και") == [Piece(text: "και", style: .normal)], "a Greek word stays normal text")
 check(MathText.pieces(of: "").isEmpty, "an empty note")
 
