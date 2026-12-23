@@ -76,6 +76,9 @@ How the pages work:
 
 ## Step C: side by side and pasted pictures
 
+The user decided on 2026-12-23 that the new AI notes (printed answers and notebook windows,
+see "Later") come before the side by side view.
+
 - A button shows two tabs next to each other, each with its own page and zoom.
 - Copy from a PDF gives a picture, and also text if the PDF has text.
 - A pasted picture is a new item under the ink. The user can move it and change its size.
