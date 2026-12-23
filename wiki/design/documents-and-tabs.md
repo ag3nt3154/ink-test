@@ -77,7 +77,8 @@ How the pages work:
 ## Step C: side by side and pasted pictures
 
 The user decided on 2026-12-23 that the new AI notes (printed answers and notebook windows,
-see "Later") come before the side by side view.
+see "Later") come before the side by side view. The user then delayed the side by side view:
+a window above the textbook can be moved, so it does not block the text.
 
 - A button shows two tabs next to each other, each with its own page and zoom.
 - Copy from a PDF gives a picture, and also text if the PDF has text.
@@ -98,6 +99,9 @@ see "Later") come before the side by side view.
     of a normal notebook: lines, Pencil, eraser, Ask, and answers printed on the lines. It
     closes to a dot on the PDF page. A PDF can have many of them, and more than one can be open.
     This replaces the earlier idea of a card with a text field.
+  - **The pages in a window are small:** the user said that A5 is fine, but maybe A6. Proposed:
+    A6 (512 x 724 points, half of the A4 width) with the same 6 mm lines, and the user can make
+    the window larger. Try it on the iPad before the size is final, because saved ink depends on it.
   - **Notebook page: printed on the lines**, as part of the notes. The user writes the next
     question below it on the page. Everything below moves down by full lines. The user can
     select an answer to close, highlight or delete it.
@@ -108,8 +112,7 @@ see "Later") come before the side by side view.
     a slide with lines below it is a PDF page.
   - Proposed, not decided, for the windows: Explain or Ask on a PDF opens a new window with the
     answer. Claude also gets the PDF page and the circled area. Each window is a small document
-    that belongs to a place on a PDF page, with narrower pages than A4 so that the text is not
-    too small. `PagesView` shows it, and the backup and the export must include it.
+    that belongs to a place on a PDF page. `PagesView` shows it, and the backup and the export must include it.
   - The user refused one fixed panel together with the sidebar, and numbered marks.
 - LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
