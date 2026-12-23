@@ -11,8 +11,8 @@ and write notes about it. See also [AI notebook design](ai-notebook.md).
 
 ## Step A: ruled pages and selection menu
 
-- The page size of 1024 x 1448 points already has A4 proportions. Lines are 7 mm
-  apart (8 mm was too wide for the user).
+- The page size of 1024 x 1448 points already has A4 proportions. Lines are 6 mm
+  apart (8 mm and 7 mm were too wide for the user).
 - Lines are on the screen and in PDFs, but not in the picture for Claude.
 - After the user circles an area, a menu shows **Copy**, **Cut**, **Ask**, **Explain**
   and **Delete**. Cut and Delete also remove AI notes, and the user can undo them.
@@ -49,17 +49,30 @@ Details of the build (2026-12-23):
 
 ## Improvements after the iPad test of step B
 
-Step B works on the iPad (user, 2026-12-23). The user asked for these changes, for later:
+Step B works on the iPad (user, 2026-12-23). The user asked for the changes below. They are
+built in version 0.9; the iPad test is still necessary.
 
-- **Zoom out more**, for notebooks and PDFs. Now `minimumZoomScale` is the page width, so the
-  user cannot see a full page.
-- **Scroll to the next page**, and not only the arrows at the top. Now the canvas shows one
-  page. Do it together with the zoom, because both change how `CanvasView` shows pages.
-- **Smaller font in AI notes**, maybe as a setting. Now it is 20 points.
-- **Ruled lines closer together.** 7 mm is still too wide. Old ink does not move with the lines.
-- **A short title on each AI note.** The server must ask Claude for it. The sidebar and a
-  collapsed notes window can show it.
-- **Replace the Apple tool picker soon.** The user finds it very irritating. See "Later".
+- **Pencil bar** (`PencilBar`) replaces the Apple tool picker, which irritated the user. The
+  user selected the content: one pencil in black, blue and red with one width, one eraser,
+  undo and redo, in a thin bar. The user can move the bar to a side and close it.
+  `Pencil.ink` is the PencilKit "pencil" ink. A double tap on the Pencil changes to the eraser.
+- **All pages are in one scroll view** (`PagesView`), so the user scrolls to the next page.
+  The page at the center of the screen, or the page that the user writes on, is the open page.
+- **Zoom out** until about three pages are on the screen (`PageStack.minimumZoom`).
+- **AI notes** have a short title from Claude, and letters of 16 points (was 20). The user can
+  select 14 to 20 in the More menu.
+- **Ruled lines** are 6 mm apart. Old ink does not move with the lines.
+
+How the pages work:
+
+- Each page near the screen has its own `PKCanvasView`. A canvas as large as a page at full
+  zoom would need too much memory, so it has at most the size of the screen, and its frame and
+  `contentOffset` move together (`PageStack.window`).
+- `PagesView` has its own pinch gesture. The zoom of `UIScrollView` stretches its content, and
+  then ink is not sharp until the fingers leave.
+- A page that goes far from the screen is saved and removed. If the user changed it, all undo
+  steps go too, because an undo step must not find a page that is not there.
+- The Pencil never scrolls, and the pages cannot move while it writes.
 
 ## Step C: side by side and pasted pictures
 
@@ -70,8 +83,6 @@ Step B works on the iPad (user, 2026-12-23). The user asked for these changes, f
 ## Later
 
 - Follow-up on a note, quiz, review schedule.
-- A small pen toolbar with only the tools and colors that the user needs. The Apple tool
-  picker has too many options and takes too much space. Discuss the tools with the user first.
 - A sidebar with a list of all AI notes, which the user can open and close. The user can
   search the notes, select one or more and delete them. It shows only the open notebook
   (decided by the user). Build it after documents exist (step B). Proposed, not decided: a
