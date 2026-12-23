@@ -21,6 +21,8 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
 - **PC server, not a direct Claude API call.** The iPad holds no API key. The AI part
   can change later (Dagi, a local model) with no change to the app.
 - **Typed notes on their own layer.** The AI never changes the user's ink.
+- **AI notes use the LaTeX font** (CMU Serif, with Latin Modern Math for symbols). The font
+  files and their licenses are in `InkTest.swiftpm/Resources`.
 - **The app chooses the position.** Model coordinates are approximate, but the app knows
   the exact bounds of each stroke.
 - **Claude Code runs with no tools, no MCP servers and no customizations.** Text on a page

@@ -37,7 +37,10 @@ and write notes about it. See also [AI notebook design](ai-notebook.md).
 
 ## Later
 
-Ask modes (Hint, Check, Explain, Answer), follow-up on a note, quiz, review schedule.
+- Follow-up on a note, quiz, review schedule.
+- A small pen toolbar with only the tools and colors that the user needs. The Apple tool
+  picker has too many options and takes too much space. Discuss the tools with the user first.
+- LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
 ## Required tests
 

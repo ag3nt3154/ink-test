@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 struct AINote: Codable, Identifiable, Equatable {
@@ -26,9 +27,21 @@ enum NoteStyle {
     private static let ink = UIColor(red: 0.05, green: 0.25, blue: 0.70, alpha: 1)
     private static let fill = UIColor(red: 0.91, green: 0.95, blue: 1, alpha: 1)
 
+    /// The LaTeX font. Math symbols that it does not have come from its partner font.
+    static let font: UIFont = {
+        for name in ["cmunrm", "latinmodern-math"] {
+            if let url = Bundle.module.url(forResource: name, withExtension: "otf") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+        guard let serif = UIFont(name: "CMUSerif-Roman", size: 20) else { return .systemFont(ofSize: 18) }
+        let math = UIFontDescriptor(name: "LatinModernMath-Regular", size: 20)
+        return UIFont(descriptor: serif.fontDescriptor.addingAttributes([.cascadeList: [math]]), size: 20)
+    }()
+
     private static func styled(_ text: String) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [
-            .font: UIFont.systemFont(ofSize: 18), .foregroundColor: ink
+            .font: font, .foregroundColor: ink
         ])
     }
 

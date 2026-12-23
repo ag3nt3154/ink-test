@@ -156,7 +156,7 @@ struct NoteEditor: View {
     var body: some View {
         NavigationStack {
             TextEditor(text: $text)
-                .font(.body)
+                .font(Font(NoteStyle.font))
                 .padding()
                 .navigationTitle("AI note")
                 .navigationBarTitleDisplayMode(.inline)

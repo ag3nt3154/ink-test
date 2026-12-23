@@ -109,7 +109,7 @@ jobs:
           sleep 15
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
           cat "$DATA/select-test.txt"
-          test "$(cat "$DATA/select-test.txt")" = "3 4 3 picture cut 2/1 3/2 2/1 3/2"
+          test "$(cat "$DATA/select-test.txt")" = "3 4 3 picture cut 2/1 3/2 2/1 3/2 CMUSerif-Roman"
           cat "$OUT/server.log"
           grep -q "explain: .* picture and the page, 2 notes" "$OUT/server.log"
           grep -q "continue: .* picture, 0 places with new ink" "$OUT/server.log"

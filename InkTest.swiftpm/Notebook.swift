@@ -489,6 +489,7 @@ extension Notebook {
             }
             let result = counts.map(String.init).joined(separator: " ") + (picture > 1000 ? " picture" : "")
                 + " cut " + steps.joined(separator: " ")
+                + " \(NoteStyle.font.fontName)"
                 + (canvas.menuIsOpen ? " menu still open" : "")
             write(Data(result.utf8), to: .documentsDirectory.appending(path: "select-test.txt"))
 
