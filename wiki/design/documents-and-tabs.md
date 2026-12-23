@@ -89,14 +89,18 @@ How the pages work:
   tap on a note goes to its page.
 - AI notes as Markdown and not only plain text (idea of the user, 2026-12-23). Now the server
   prompt forbids Markdown, and `NoteStyle` draws plain text. Plan it together with LaTeX layout.
-- **AI notes that close to a dot** (user, 2026-12-23, after a drawing of two ideas: a floating
-  window, and a conversation that is embedded in the page). The user wants both in one:
-  - A note is a floating card at its own place on the page. The user can move it.
-  - It closes to a dot. Its place on the page stays reserved, and empty space there is fine.
-  - The user can select a note and ask more questions about it. The answers go into the same
-    note. See "Follow-up on a note" in [Ask, Explain and Continue](ask-options.md).
-  - Proposed, not decided: the reserved place keeps its first size, and a longer conversation
-    scrolls in the card, so ink never moves.
+- **AI notes look different in a notebook and in a PDF** (direction of the user on
+  2026-12-23, after three drawings). Not built.
+  - **PDF page: always a window** that closes to a dot. The user asks more questions inside
+    the window, and the answers stay there. The window can move. A closed one keeps its place.
+  - **Notebook page: printed on the lines**, as part of the notes. The user writes the next
+    question below it on the page. Everything below moves down by full lines. The user can
+    select an answer to close, highlight or delete it.
+  - Proposed, not decided: a closed answer keeps its space, and a deleted one gives it back.
+    Lines that do not fit go to the next page, or to a new page if that one has writing. One
+    undo step puts all ink back. A stroke moves only if most of it is below the answer, so a
+    drawing beside the text can move too. A lined page inside a PDF works as a notebook page;
+    a slide with lines below it is a PDF page. A long conversation scrolls in the window.
   - The user refused one fixed panel together with the sidebar, and numbered marks.
 - LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
