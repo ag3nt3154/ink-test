@@ -64,9 +64,10 @@ Details of the build (2026-12-23):
   tap on a note goes to its page.
 - AI notes as Markdown and not only plain text (idea of the user, 2026-12-23). Now the server
   prompt forbids Markdown, and `NoteStyle` draws plain text. Plan it together with LaTeX layout.
-- AI notes in a fixed window above the page that the user can collapse (idea of the user,
-  2026-12-23). Plan it together with the sidebar, because both show the same notes. Proposed,
-  not decided: one panel for both, and a small numbered mark on the page near the ink.
+- AI notes in a floating window above the page. The user can move it and collapse it (decided
+  by the user, 2026-12-23). The user refused one fixed panel together with the sidebar, and
+  numbered marks on the page. Still open: one window for all notes of the page, or one for
+  each note.
 - LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
 ## Required tests
