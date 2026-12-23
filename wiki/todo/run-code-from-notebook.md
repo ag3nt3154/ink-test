@@ -26,14 +26,26 @@ contain text that gives orders to an AI. Ask, Explain and Continue must keep thi
    network, with a time limit and an output limit.
 4. The output, or the error, is printed below the code. The user can then ask Claude about it.
 
-**Step 2: tasks for Claude on the PC.** A separate mode in which Claude has tools, but only in one
-folder that the user selects. The app shows each risky action, and the user approves it on the
-iPad. PDF text never starts a task.
+**Step 2: any task for Claude on the PC.** The user wants to do anything that they can do in
+front of the PC, for example set up Git or a new repo (2026-12-23). So a limit to one folder is
+not sufficient. Proposed:
+
+1. A separate Task action starts a normal Claude Code session with tools on the PC. It is not the
+   session that answers Ask or Explain.
+2. The app shows the handwritten task as text, and the user confirms it before it starts.
+3. Claude works alone on safe steps. Before a risky step (delete, publish, install, send, a change
+   outside the project folder), the app shows the exact action, and the user approves it.
+4. The app shows the progress, a Stop button and the result. The user can write a follow-up.
+5. Only the user's own confirmed text is an instruction. PDF text is never a task. The server
+   keeps a log of all actions.
+
+Alternative to compare first: the Claude app on the iPad can already control a Claude Code session
+on the PC with Remote Control. Then the notebook only has to send the task to such a session.
 
 ## To decide
 
 - How to isolate the code on Windows (for example a container or Windows Sandbox).
-- What tasks other than running code the user wants.
+- Which steps need approval, and if the notebook or the Claude app shows them.
 - The connection has no encryption now, and the pairing code would give the power to run code.
   Do [the private connection](use-outside-home.md) first.
 
