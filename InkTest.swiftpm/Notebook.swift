@@ -784,6 +784,9 @@ extension Notebook {
             let down = view.scrollForTest(pages: 1).map { "\($0 + 1)" } ?? "none"
             let up = view.scrollForTest(pages: -2).map { "\($0 + 1)" } ?? "none"
             let scroll = "scroll to \(down), \(up), open page \(index + 1), \(view.zoomOutForTest()) pages on the screen"
+            let widths = "\(Pencil.width > Pencil.ink.defaultWidth ? "wider" : "not wider"): "
+                + "\(Pencil.width), normal \(Pencil.ink.defaultWidth), range \(Pencil.ink.validWidthRange)"
+            write(Data(widths.utf8), to: .documentsDirectory.appending(path: "pencil-test.txt"))
             write(Data(scroll.utf8), to: .documentsDirectory.appending(path: "scroll-test.txt"))
         }
     }

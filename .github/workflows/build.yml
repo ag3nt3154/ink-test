@@ -141,7 +141,8 @@ jobs:
           sleep 2
           xcrun simctl io "$UDID" screenshot "$OUT/8-slide.png"
           for i in $(seq 10); do test -f "$DATA/scroll-test.txt" && break; sleep 2; done
-          cat "$DATA/scroll-test.txt"
+          cat "$DATA/scroll-test.txt" "$DATA/pencil-test.txt"
+          grep -q "^wider" "$DATA/pencil-test.txt"
           test "$(cat "$DATA/scroll-test.txt")" = "scroll to 3, 1, open page 1, 2 pages on the screen"
           sleep 2
           xcrun simctl io "$UDID" screenshot "$OUT/10-zoomed-out.png"

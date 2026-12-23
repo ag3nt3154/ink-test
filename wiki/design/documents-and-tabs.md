@@ -50,12 +50,13 @@ Details of the build (2026-12-23):
 ## Improvements after the iPad test of step B
 
 Step B works on the iPad (user, 2026-12-23). The user asked for the changes below. They are
-built in version 0.9; the iPad test is still necessary.
+built in version 0.9, and they work on the iPad (user, 2026-12-23).
 
 - **Pencil bar** (`PencilBar`) replaces the Apple tool picker, which irritated the user. The
   user selected the content: one pencil in black, blue and red with one width, one eraser,
   undo and redo, in a thin bar. The user can move the bar to a side and close it.
-  `Pencil.ink` is the PencilKit "pencil" ink. A double tap on the Pencil changes to the eraser.
+  `Pencil.ink` is the PencilKit "pencil" ink. After the iPad test, the user wanted it a little
+  thicker and darker, so it has 1.5 times the normal width, and a darker blue and red. A double tap on the Pencil changes to the eraser.
 - **All pages are in one scroll view** (`PagesView`), so the user scrolls to the next page.
   The page at the center of the screen, or the page that the user writes on, is the open page.
 - **Zoom out** until about three pages are on the screen (`PageStack.minimumZoom`).

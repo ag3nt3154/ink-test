@@ -9,20 +9,27 @@ struct Pencil: Equatable {
         var value: UIColor {
             switch self {
             case .black: .black
-            case .blue: UIColor(red: 0.08, green: 0.29, blue: 0.80, alpha: 1)
-            case .red: UIColor(red: 0.82, green: 0.11, blue: 0.13, alpha: 1)
+            case .blue: UIColor(red: 0.03, green: 0.18, blue: 0.62, alpha: 1)
+            case .red: UIColor(red: 0.70, green: 0.04, blue: 0.07, alpha: 1)
             }
         }
     }
 
     static let ink = PKInkingTool.InkType.pencil
 
+    /// The normal width of Apple was too thin and light for the user. A wider pencil also puts
+    /// more grains on the paper, so it looks darker.
+    static let width: CGFloat = {
+        let range = ink.validWidthRange
+        return min(max(ink.defaultWidth * 1.5, range.lowerBound), range.upperBound)
+    }()
+
     var color = Color.black
     var erasing = false
 
     var tool: PKTool {
         // The eraser removes full strokes.
-        erasing ? PKEraserTool(.vector) : PKInkingTool(Self.ink, color: color.value)
+        erasing ? PKEraserTool(.vector) : PKInkingTool(Self.ink, color: color.value, width: Self.width)
     }
 }
 
