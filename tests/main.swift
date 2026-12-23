@@ -153,6 +153,10 @@ check(stack.current(in: screen(0)) == nil, "no page change if all pages are on t
 check(abs(RuledPaper.spacing - 29.26) < 0.1, "lines are 6 mm apart on A4 paper")
 check(RuledPaper.lines.allSatisfy { $0 > 0 && $0 < PageGeometry.size.height }, "all lines are on the page")
 check(RuledPaper.lines.count > 30, "the page is full of lines")
+// Regression: at a zoom of 0.29, one point was 0.57 pixels and some lines were not on the screen.
+check([0.2, 0.29, 0.5, 1, 3].allSatisfy { RuledPaper.thickness(zoom: $0, pixelsPerPoint: 2) * $0 * 2 >= 1 },
+      "a line is at least one pixel at each zoom")
+check(RuledPaper.thickness(zoom: 1, pixelsPerPoint: 2) == 1, "a line keeps its normal height at a normal zoom")
 
 // Selection
 let circle = CGRect(x: 100, y: 100, width: 200, height: 100)

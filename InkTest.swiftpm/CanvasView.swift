@@ -5,6 +5,8 @@ import SwiftUI
 final class PaperView: UIView {
     static let lineColor = UIColor(red: 0.78, green: 0.85, blue: 0.93, alpha: 1)
 
+    private var lines: [CALayer] = []
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .white
@@ -14,18 +16,29 @@ final class PaperView: UIView {
 
     func show(_ sheet: PDFSheet?) {
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        lines = []
         // One plain layer for each line stays sharp at each zoom and needs almost no memory.
         for y in RuledPaper.lines(below: sheet?.rect) {
             let line = CALayer()
             line.frame = CGRect(x: 0, y: y, width: PageGeometry.size.width, height: 1)
             line.backgroundColor = Self.lineColor.cgColor
             layer.addSublayer(line)
+            lines.append(line)
         }
         if let sheet {
             let tiles = PDFTiles(sheet: sheet)
             layer.addSublayer(tiles)
             tiles.setNeedsDisplay()
         }
+    }
+
+    func zoomChanged(to zoom: CGFloat) {
+        let height = RuledPaper.thickness(zoom: zoom, pixelsPerPoint: max(1, traitCollection.displayScale))
+        guard let first = lines.first, first.frame.height != height else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for line in lines { line.frame.size.height = height }
+        CATransaction.commit()
     }
 
     required init?(coder: NSCoder) { fatalError("Not used") }

@@ -24,6 +24,11 @@ enum RuledPaper {
         stride(from: 3 * spacing, through: PageGeometry.size.height - spacing, by: spacing)
     )
 
+    /// The height of a line on the page. If it is less than one pixel, some lines are not drawn.
+    static func thickness(zoom: CGFloat, pixelsPerPoint: CGFloat) -> CGFloat {
+        max(1, 1.01 / (zoom * pixelsPerPoint))
+    }
+
     /// The lines in the space below a PDF page. A normal page has all lines.
     static func lines(below pdf: CGRect?) -> [CGFloat] {
         guard let pdf else { return lines }

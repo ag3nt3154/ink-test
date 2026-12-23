@@ -40,6 +40,7 @@ final class PageView: UIView, PKCanvasViewDelegate {
         let scale = CGAffineTransform(scaleX: zoom, y: zoom)
         if paper.transform != scale {
             for view in [paper, notesLayer, areaPicker] { view.transform = scale }
+            paper.zoomChanged(to: zoom)
         }
         if canvas.frame != window { canvas.frame = window }
         if canvas.zoomScale != zoom {
