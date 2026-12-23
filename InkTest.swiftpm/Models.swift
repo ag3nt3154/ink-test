@@ -188,6 +188,31 @@ enum NoteStyle {
         context.restoreGState()
     }
 
+    /// The highest and the lowest place that the letters of a printed answer touch.
+    static func inkForTest(_ text: String) -> (top: Double, bottom: Double)? {
+        let note = AINote(text: text, x: 0, y: 0, printed: .init(rows: 1, size: 16, width: 200))
+        let scale = 4.0
+        let (width, height) = (Int(200 * scale), Int(Rows.height * scale))
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return nil }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        // The same axes as a page: downward from the top left corner.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: scale, y: -scale)
+        UIGraphicsPushContext(context)
+        drawPrinted(note, note.printed!, in: note.frame)
+        UIGraphicsPopContext()
+        guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        // The bar at the left is not a letter.
+        let left = Int((printLeft - 2) * scale)
+        let dark = (0..<height).filter { y in (left..<width).contains { bytes[y * width + $0] < 128 } }
+        guard let first = dark.first, let last = dark.last else { return nil }
+        return (Double(first) / scale, Double(last) / scale)
+    }
+
     static func drawDot(at center: CGPoint, open: Bool = false) {
         let circle = UIBezierPath(arcCenter: center, radius: 8, startAngle: 0, endAngle: 2 * .pi, clockwise: true)
         (open ? card : bar).setFill()

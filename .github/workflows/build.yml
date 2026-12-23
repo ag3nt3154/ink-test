@@ -185,6 +185,8 @@ jobs:
           xcrun simctl io "$UDID" screenshot "$OUT/12-printed.png"
           sleep 7
           xcrun simctl io "$UDID" screenshot "$OUT/13-answer-menu.png"
+          cat "$DATA/power-test.txt"
+          test "$(cat "$DATA/power-test.txt")" = "power above, index below"
           cat "$DATA/print-test.txt"
           # Rows of the ink, then a<row>+<rows> for each answer. A slash is the next page.
           printf '%s\n' "3 6 42" "3 10 a5+4 / 1" "3 18 a5+4 a9+8 / 1" "3 14 a5+8 / 1" \

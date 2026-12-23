@@ -1063,10 +1063,22 @@ extension Notebook {
         return PCClient.Answer(title: "The answer", text: text, box: [])
     }
 
+    /// A power must be above the line of the text, and an index must be below it.
+    private func powersForTest() -> String {
+        guard let x = NoteStyle.inkForTest("x"), let power = NoteStyle.inkForTest("x²"),
+              let index = NoteStyle.inkForTest("x₂") else { return "no ink" }
+        func place(_ ink: (top: Double, bottom: Double)) -> String {
+            [ink.top < x.top - 1 ? "above" : nil, ink.bottom > x.bottom + 1 ? "below" : nil]
+                .compactMap { $0 }.joined(separator: "+")
+        }
+        return "power \(place(power)), index \(place(index))"
+    }
+
     /// Prints answers in a new notebook until the writing needs a second page, then changes them.
     private func samplePrint() {
         Task {
             try? await Task.sleep(for: .seconds(2))
+            write(Data(powersForTest().utf8), to: .documentsDirectory.appending(path: "power-test.txt"))
             addNotebook()
             let id = pages[0].id
             setInk(PKDrawing(strokes: [165.0, 252.0, 1306.0].map(sampleStroke)), of: id)
