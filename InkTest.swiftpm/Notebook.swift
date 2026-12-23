@@ -162,8 +162,10 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         picking = true
         canvas.pickArea([
             .init(title: "Copy", icon: "doc.on.doc") { [weak self] in self?.copy($0) },
+            .init(title: "Cut", icon: "scissors") { [weak self] in self?.cut($0) },
             .init(title: "Ask", icon: "sparkles") { [weak self] in self?.ask(.ask, area: $0) },
-            .init(title: "Explain", icon: "lightbulb") { [weak self] in self?.ask(.explain, area: $0) }
+            .init(title: "Explain", icon: "lightbulb") { [weak self] in self?.ask(.explain, area: $0) },
+            .init(title: "Delete", icon: "trash", destructive: true) { [weak self] in self?.erase($0) }
         ]) { [weak self] in
             self?.picking = false
         }
@@ -253,7 +255,9 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     private static let inkType = "com.apple.drawing"
 
     /// Copies ink and a picture of it. If the area has only AI notes, it copies their text.
-    func copy(_ area: CGRect) {
+    /// The result is false if there was nothing to copy.
+    @discardableResult
+    func copy(_ area: CGRect) -> Bool {
         let strokes = canvas.drawing.strokes.filter { Selection.includes($0.renderBounds, in: area) }
         let notes = pages[index].notes.filter { Selection.includes($0.frame, in: area) }
         if !strokes.isEmpty {
@@ -267,7 +271,39 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
             UIPasteboard.general.string = notes.map(\.text).joined(separator: "\n\n")
         } else {
             message = "There is nothing to copy here."
+            return false
         }
+        return true
+    }
+
+    func cut(_ area: CGRect) {
+        if copy(area) { erase(area) }
+    }
+
+    /// Removes the ink and the AI notes in the area.
+    func erase(_ area: CGRect) {
+        let strokes = canvas.drawing.strokes.filter { !Selection.includes($0.renderBounds, in: area) }
+        let notes = pages[index].notes.filter { Selection.includes($0.frame, in: area) }
+        guard strokes.count < canvas.drawing.strokes.count || !notes.isEmpty else {
+            message = "There is nothing to delete here."
+            return
+        }
+        change(ink: PKDrawing(strokes: strokes), removing: notes)
+    }
+
+    /// Changes the ink and the notes in one step that the user can undo and redo.
+    private func change(ink: PKDrawing, removing: [AINote] = [], adding: [AINote] = []) {
+        let old = canvas.drawing
+        // Opening another page removes all undo steps, so an undo is always for this page.
+        canvas.undoManager?.registerUndo(withTarget: self) {
+            $0.change(ink: old, removing: adding, adding: removing)
+        }
+        canvas.drawing = ink
+        canvasViewDrawingDidChange(canvas)
+        guard !removing.isEmpty || !adding.isEmpty else { return }
+        pages[index].notes.removeAll { note in removing.contains { $0.id == note.id } }
+        pages[index].notes += adding
+        notesChanged()
     }
 
     func paste() {
@@ -278,8 +314,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         }
         let move = Selection.offset(of: ink.bounds, toCenter: canvas.visibleCenter)
         let moved = ink.transformed(using: CGAffineTransform(translationX: move.dx, y: move.dy))
-        canvas.change(to: canvas.drawing.appending(moved))
-        canvasViewDrawingDidChange(canvas)
+        change(ink: canvas.drawing.appending(moved))
     }
 
     // MARK: Files
@@ -438,7 +473,22 @@ extension Notebook {
             canvas.undoManager?.undo()
             counts.append(canvas.drawing.strokes.count)
             let picture = UIPasteboard.general.data(forPasteboardType: "public.png")?.count ?? 0
+            // Cut the first line and its note, then undo, redo and undo. Each result is ink/notes.
+            var steps: [String] = []
+            let actions: [() -> Void] = [
+                { self.cut(CGRect(x: 80, y: 100, width: 520, height: 180)) },
+                { self.canvas.undoManager?.undo() },
+                { self.canvas.undoManager?.redo() },
+                { self.canvas.undoManager?.undo() }
+            ]
+            for action in actions {
+                action()
+                steps.append("\(canvas.drawing.strokes.count)/\(pages[index].notes.count)")
+                // Undo joins changes that occur at the same moment.
+                try? await Task.sleep(for: .seconds(1))
+            }
             let result = counts.map(String.init).joined(separator: " ") + (picture > 1000 ? " picture" : "")
+                + " cut " + steps.joined(separator: " ")
                 + (canvas.menuIsOpen ? " menu still open" : "")
             write(Data(result.utf8), to: .documentsDirectory.appending(path: "select-test.txt"))
 

@@ -86,13 +86,6 @@ final class InkCanvasView: PKCanvasView {
         }
     }
 
-    /// Changes the ink in a way that the user can undo.
-    func change(to new: PKDrawing) {
-        let old = drawing
-        undoManager?.registerUndo(withTarget: self) { $0.change(to: old) }
-        drawing = new
-    }
-
     /// The center of the part of the page that is on the screen.
     var visibleCenter: CGPoint {
         CGPoint(x: bounds.midX / zoomScale, y: bounds.midY / zoomScale)
@@ -121,6 +114,7 @@ final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
     struct Action {
         let title: String
         let icon: String
+        var destructive = false
         let run: (CGRect) -> Void
     }
 
@@ -163,7 +157,10 @@ final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
     ) -> UIMenu? {
         let area = area
         return UIMenu(children: actions.map { action in
-            UIAction(title: action.title, image: UIImage(systemName: action.icon)) { _ in action.run(area) }
+            UIAction(
+                title: action.title, image: UIImage(systemName: action.icon),
+                attributes: action.destructive ? .destructive : []
+            ) { _ in action.run(area) }
         })
     }
 

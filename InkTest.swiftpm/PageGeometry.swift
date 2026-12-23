@@ -6,9 +6,9 @@ enum PageGeometry {
     static let rect = CGRect(origin: .zero, size: size)
 }
 
-/// A4 paper with lines, 8 mm apart.
+/// A4 paper with lines, 7 mm apart.
 enum RuledPaper {
-    static let spacing = 8 * PageGeometry.size.width / 210
+    static let spacing = 7 * PageGeometry.size.width / 210
     static let lines: [CGFloat] = Array(
         stride(from: 3 * spacing, through: PageGeometry.size.height - spacing, by: spacing)
     )

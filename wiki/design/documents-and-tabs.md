@@ -11,9 +11,11 @@ and write notes about it. See also [AI notebook design](ai-notebook.md).
 
 ## Step A: ruled pages and selection menu
 
-- The page size of 1024 x 1448 points already has A4 proportions. Lines are 8 mm apart.
+- The page size of 1024 x 1448 points already has A4 proportions. Lines are 7 mm
+  apart (8 mm was too wide for the user).
 - Lines are on the screen and in PDFs, but not in the picture for Claude.
-- After the user circles an area, a menu shows **Copy** and **Send to AI**.
+- After the user circles an area, a menu shows **Copy**, **Cut**, **Ask**, **Explain**
+  and **Delete**. Cut and Delete also remove AI notes, and the user can undo them.
 - Copy puts ink (`com.apple.drawing`) and a PNG on the pasteboard. A selection with only AI
   notes gives text. A stroke is selected if at least half of it is in the area.
 

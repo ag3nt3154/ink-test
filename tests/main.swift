@@ -44,7 +44,7 @@ queue.sentDeleted([three])
 check(queue.isEmpty, "a sent deletion leaves the queue")
 
 // Ruled paper
-check(abs(RuledPaper.spacing - 39) < 0.1, "lines are 8 mm apart on A4 paper")
+check(abs(RuledPaper.spacing - 34.13) < 0.1, "lines are 7 mm apart on A4 paper")
 check(RuledPaper.lines.allSatisfy { $0 > 0 && $0 < PageGeometry.size.height }, "all lines are on the page")
 check(RuledPaper.lines.count > 30, "the page is full of lines")
 
