@@ -17,6 +17,8 @@ user does not have to search in the raw notes.
 - All raw handwriting goes through Claude Code, which makes a clean, professional version.
 - Text becomes Markdown. Diagrams become Mermaid.
 - The app shows the generated version first. The user then decides: improve it, review it, or save it.
+- The summary opens in a floating window. The user checks it there and decides to save it or not.
+- Save writes a Markdown file in Google Drive, in the `black_grimoire` folder.
 - The original is not kept in the result: no copy or picture of the raw notes. Claude must
   understand the notes and write them again in a new structure, not only type what is there.
 
@@ -26,10 +28,10 @@ user does not have to search in the raw notes.
 2. The PC gives the AI the pages, the AI notes and the PDF parts they are about. Claude has no
    tools here. It uses a logical order, removes repeats, and keeps the user's own conclusions. It
    marks a word that it cannot read and a fact that the notes do not contain, and does not guess.
-3. The app shows the version with three actions: **Improve** (the user writes what to change, and
+3. The floating window has three actions: **Improve** (the user writes what to change, and
    Claude makes a new version), **Edit** (the user changes the text) and **Save**. Nothing is in
    the wiki before Save.
-4. The server, not the AI, writes one Markdown file, only in the wiki folder that the user set.
+4. The server, not the AI, writes one Markdown file, only in one folder of `black_grimoire` that the user set.
    Math is LaTeX. Obsidian shows Markdown, LaTeX and Mermaid. The file names the notebook and
    the pages it came from.
 5. A second summary of the same notebook updates its file, and the user sees the changes first.
