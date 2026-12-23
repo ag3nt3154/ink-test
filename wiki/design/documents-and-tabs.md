@@ -62,6 +62,11 @@ Details of the build (2026-12-23):
   search the notes, select one or more and delete them. It shows only the open notebook
   (decided by the user). Build it after documents exist (step B). Proposed, not decided: a
   tap on a note goes to its page.
+- AI notes as Markdown and not only plain text (idea of the user, 2026-12-23). Now the server
+  prompt forbids Markdown, and `NoteStyle` draws plain text. Plan it together with LaTeX layout.
+- AI notes in a fixed window above the page that the user can collapse (idea of the user,
+  2026-12-23). Plan it together with the sidebar, because both show the same notes. Proposed,
+  not decided: one panel for both, and a small numbered mark on the page near the ink.
 - LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
 ## Required tests
