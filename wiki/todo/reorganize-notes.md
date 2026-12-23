@@ -21,7 +21,7 @@ permanent store of knowledge. The user wants this later.
 - **A second Summarize keeps the common start.** It continues or changes the summary only from the
   place where the content of the raw notebook changed.
 - The user inspects the new notebook, and exports it if it is acceptable. Nothing goes to the vault before that.
-- **Export does two things:** it puts the notebook as a PDF in `black_grimoire`, and it uses the
+- **Export does two things:** it puts the notebook as a PDF in `black_grimoire/notes`, and it uses the
   `wiki-add` skill to add notes about the content to the `black_grimoire` wiki, by subject.
 - The raw notebook stays on the iPad, with no change. The app does not ask to delete it.
 
@@ -48,7 +48,7 @@ figure or most graphs of functions. Claude draws these again as a clean SVG, and
 
 **Export.**
 
-1. The app makes the PDF, and the server writes it in one folder of the vault. A second export of
+1. The app makes the PDF, and the server writes it in the `notes` folder of the vault. A second export of
    the same notebook replaces its PDF.
 2. The server then starts a separate Claude Code run for `wiki-add`, with the exported text.
    `wiki-add` finds an existing entry on the subject and updates it, or makes a new one. Each entry
@@ -70,7 +70,3 @@ The entries must follow the rules in the `AGENTS.md` of the vault. The vault is 
 
 - The text of all pages, see [the options of Ask](../design/ask-options.md).
 - Markdown, math and Mermaid in the app.
-
-## To decide
-
-- The folder for the PDF files in the vault.
