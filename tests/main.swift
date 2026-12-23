@@ -257,10 +257,10 @@ check(try Library(data: JSONEncoder().encode(shelf)) == shelf, "windows are the 
 shelf.delete(atlas.id)
 check(shelf.documents.count == 1, "the windows of a deleted PDF are deleted too")
 check(Page().size == PageGeometry.size && Page(small: true).size.width == 512, "a window has small pages")
-let oldNote = try JSONDecoder().decode(AINote.self, from: Data("""
+let savedNote = try JSONDecoder().decode(AINote.self, from: Data("""
 {"id": "9D42B19C-D4F0-4A0D-80EE-ACB43966D2EF", "text": "old", "x": 1, "y": 2}
 """.utf8))
-check(oldNote.printed == nil, "an old note stays a card")
+check(savedNote.printed == nil, "an old note stays a card")
 
 // Picture scale
 let pageScale = PictureScale.best(for: PageGeometry.size)

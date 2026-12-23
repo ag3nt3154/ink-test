@@ -31,7 +31,9 @@ jobs:
           swiftc Library.swift PageGeometry.swift PrintFlow.swift AIOptions.swift BackupQueue.swift MathText.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
           "$RUNNER_TEMP/logic-tests"
 
+      # Free Macs are rare, so compile the app also after a failed test and show all errors.
       - name: Prepare
+        if: ${{ !cancelled() }}
         run: |
           xcodebuild -version
           mkdir -p "$RUNNER_TEMP/out"
@@ -41,6 +43,7 @@ jobs:
           xcrun simctl boot "$UDID"
 
       - name: Build for simulator
+        if: ${{ !cancelled() }}
         run: |
           xcodebuild build -scheme InkTest -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" \
