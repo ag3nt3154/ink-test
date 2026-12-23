@@ -112,6 +112,10 @@ a window above the textbook can be moved, so it does not block the text.
   - **Notebook page: printed on the lines**, as part of the notes. The user writes the next
     question below it on the page. Everything below moves down by full lines. The user can
     select an answer to close, highlight or delete it.
+  - **A fixed rule gives the first position, not the AI, and it is on the left** (user,
+    2026-12-23). A window opens at the left side of the PDF page, at the height of the selected
+    part. A printed answer starts at the left edge of the lines, below the question. The user
+    can move a window, and it then stays there.
   - Proposed, not decided: a closed answer keeps its space, and a deleted one gives it back.
     Lines that do not fit go to the next page, or to a new page if that one has writing. One
     undo step puts all ink back. A stroke moves only if most of it is below the answer, so a
