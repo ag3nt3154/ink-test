@@ -36,6 +36,24 @@ size, and the user can see what Claude knows.
   next to the page in the backup. The user agreed to this automatic use of the Claude plan.
 - A PDF textbook can be too large, so only the open page and pages near it are sent.
 
+## Follow-up on a note (agreed on 2026-12-23, not built)
+
+- The user taps a note and writes a question in a field. The Pencil works there.
+- The answer goes into the same note, as a short conversation below the first text.
+- Two buttons for frequent questions: "Simpler" and "Give an example".
+- Claude gets the note, its conversation and the page. Each request is a new session.
+- Build it together with the floating notes window, because a conversation needs to scroll.
+
+## Quiz (direction from the user on 2026-12-23, not built)
+
+- **One question at a time**, not a page with 3 to 5 questions.
+- **The purpose is to guide, not to grade.** Claude helps the user to understand the question
+  and the relevant material. It gives no marks. The user refused correct / partly / wrong.
+- A quiz about an area or one page is possible first. A quiz about the full notebook needs the
+  text of the other pages.
+- Still open: where the question shows, how the guidance goes step by step, and what the user
+  studies. A review schedule cannot use marks, so it needs a different signal.
+
 ## Required tests
 
 - Server: each option, bad input, background marked as background, new ink positions.
