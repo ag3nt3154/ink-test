@@ -38,9 +38,8 @@ size, and the user can see what Claude knows.
 
 ## Follow-up on a note (agreed on 2026-12-23, not built)
 
-- On a PDF page: the user opens the window of the note and writes a question in its field. The
-  Pencil works there. The answer goes into the same window. Two buttons for frequent questions:
-  "Simpler" and "Give an example". Claude gets the note, its conversation and the page.
+- On a PDF page: the note is a small notebook in a floating window. The user writes the next
+  question by hand in it, as on a notebook page. Claude also gets the PDF page.
 - On a notebook page: the user writes the question on the page, below the answer. The new
   answer is printed below the question. The page itself is the conversation.
 - Each request is a new session.

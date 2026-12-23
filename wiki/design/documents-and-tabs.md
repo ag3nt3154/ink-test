@@ -91,8 +91,10 @@ How the pages work:
   prompt forbids Markdown, and `NoteStyle` draws plain text. Plan it together with LaTeX layout.
 - **AI notes look different in a notebook and in a PDF** (direction of the user on
   2026-12-23, after three drawings). Not built.
-  - **PDF page: always a window** that closes to a dot. The user asks more questions inside
-    the window, and the answers stay there. The window can move. A closed one keeps its place.
+  - **PDF page: a small notebook in a floating window** (idea of the user). It has the functions
+    of a normal notebook: lines, Pencil, eraser, Ask, and answers printed on the lines. It
+    closes to a dot on the PDF page. A PDF can have many of them, and more than one can be open.
+    This replaces the earlier idea of a card with a text field.
   - **Notebook page: printed on the lines**, as part of the notes. The user writes the next
     question below it on the page. Everything below moves down by full lines. The user can
     select an answer to close, highlight or delete it.
@@ -100,7 +102,11 @@ How the pages work:
     Lines that do not fit go to the next page, or to a new page if that one has writing. One
     undo step puts all ink back. A stroke moves only if most of it is below the answer, so a
     drawing beside the text can move too. A lined page inside a PDF works as a notebook page;
-    a slide with lines below it is a PDF page. A long conversation scrolls in the window.
+    a slide with lines below it is a PDF page.
+  - Proposed, not decided, for the windows: Explain or Ask on a PDF opens a new window with the
+    answer. Claude also gets the PDF page and the circled area. Each window is a small document
+    that belongs to a place on a PDF page, with narrower pages than A4 so that the text is not
+    too small. `PagesView` shows it, and the backup and the export must include it.
   - The user refused one fixed panel together with the sidebar, and numbered marks.
 - LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
