@@ -1,9 +1,30 @@
 import PencilKit
 import SwiftUI
 
-/// One page of paper: the ink, the AI notes above it, and the area picker above both.
+/// White paper with lines. It is below the ink and is not part of the drawing.
+final class PaperView: UIView {
+    static let lineColor = UIColor(red: 0.78, green: 0.85, blue: 0.93, alpha: 1)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .white
+        isUserInteractionEnabled = false
+        // One plain layer for each line stays sharp at each zoom and needs almost no memory.
+        for y in RuledPaper.lines {
+            let line = CALayer()
+            line.frame = CGRect(x: 0, y: y, width: frame.width, height: 1)
+            line.backgroundColor = Self.lineColor.cgColor
+            layer.addSublayer(line)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("Not used") }
+}
+
+/// One page of paper: the lines, the ink, the AI notes above it, and the area picker above all.
 final class InkCanvasView: PKCanvasView {
     let notesLayer = NotesLayer(frame: PageGeometry.rect)
+    private let paper = PaperView(frame: PageGeometry.rect)
     private let areaPicker = AreaPicker(frame: PageGeometry.rect)
     private let toolPicker = PKToolPicker()
     private var fittedWidth: CGFloat = 0
@@ -11,13 +32,17 @@ final class InkCanvasView: PKCanvasView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         overrideUserInterfaceStyle = .light
-        backgroundColor = .white
+        backgroundColor = .clear // Shows the paper below the ink.
+        isOpaque = false
         contentInset.bottom = 120 // Lets the end of the page move above the tool picker.
-        for (index, view) in [notesLayer, areaPicker].enumerated() {
+        insertSubview(paper, at: 0)
+        addSubview(notesLayer)
+        addSubview(areaPicker)
+        let layers: [(UIView, CGFloat)] = [(paper, -10), (notesLayer, 10), (areaPicker, 11)]
+        for (view, height) in layers {
             view.layer.anchorPoint = .zero
             view.layer.position = .zero
-            view.layer.zPosition = CGFloat(10 + index)
-            addSubview(view)
+            view.layer.zPosition = height
         }
         areaPicker.isHidden = true
     }
@@ -45,18 +70,37 @@ final class InkCanvasView: PKCanvasView {
         // Layout runs on each zoom step, so the notes follow the ink.
         let zoom = CGAffineTransform(scaleX: zoomScale, y: zoomScale)
         if notesLayer.transform != zoom {
+            paper.transform = zoom
             notesLayer.transform = zoom
             areaPicker.transform = zoom
         }
     }
 
-    func pickArea(_ done: @escaping (CGRect) -> Void) {
+    /// The user circles an area and then selects one of the actions.
+    func pickArea(_ actions: [AreaPicker.Action], ended: @escaping () -> Void) {
         setPicking(true)
-        areaPicker.onDone = { [weak self] area in
+        areaPicker.actions = actions
+        areaPicker.onEnd = { [weak self] in
             self?.setPicking(false)
-            done(area)
+            ended()
         }
     }
+
+    /// Changes the ink in a way that the user can undo.
+    func change(to new: PKDrawing) {
+        let old = drawing
+        undoManager?.registerUndo(withTarget: self) { $0.change(to: old) }
+        drawing = new
+    }
+
+    /// The center of the part of the page that is on the screen.
+    var visibleCenter: CGPoint {
+        CGPoint(x: bounds.midX / zoomScale, y: bounds.midY / zoomScale)
+    }
+
+    #if targetEnvironment(simulator)
+    func circleForTest(_ area: CGRect) { areaPicker.finish(area) }
+    #endif
 
     func cancelPicking() {
         setPicking(false)
@@ -70,9 +114,18 @@ final class InkCanvasView: PKCanvasView {
     }
 }
 
-/// The user draws a circle around the ink to ask about.
-final class AreaPicker: UIView {
-    var onDone: ((CGRect) -> Void)?
+/// The user draws a circle around an area, and then a menu shows what to do with it.
+final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
+    struct Action {
+        let title: String
+        let icon: String
+        let run: (CGRect) -> Void
+    }
+
+    var actions: [Action] = []
+    var onEnd: (() -> Void)?
+    private var area = CGRect.zero
+    private lazy var menu = UIEditMenuInteraction(delegate: self)
     private let path = UIBezierPath()
     private let line = CAShapeLayer()
 
@@ -84,9 +137,41 @@ final class AreaPicker: UIView {
         line.lineWidth = 3
         line.lineDashPattern = [10, 6]
         layer.addSublayer(line)
+        addInteraction(menu)
     }
 
     required init?(coder: NSCoder) { fatalError("Not used") }
+
+    func finish(_ area: CGRect) {
+        self.area = area
+        menu.presentEditMenu(with: UIEditMenuConfiguration(
+            identifier: nil, sourcePoint: CGPoint(x: area.midX, y: area.minY)
+        ))
+    }
+
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+        suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        let area = area
+        return UIMenu(children: actions.map { action in
+            UIAction(title: action.title, image: UIImage(systemName: action.icon)) { _ in action.run(area) }
+        })
+    }
+
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration
+    ) -> CGRect {
+        area
+    }
+
+    /// This runs after a choice, and also if the user taps somewhere else.
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration,
+        animator: any UIEditMenuInteractionAnimating
+    ) {
+        animator.addCompletion { [weak self] in self?.onEnd?() }
+    }
 
     func reset() {
         path.removeAllPoints()
@@ -109,7 +194,9 @@ final class AreaPicker: UIView {
         let area = path.isEmpty ? .zero : path.bounds
         // A tap is not a circle. Let the user try again.
         guard area.width > 20, area.height > 20 else { return reset() }
-        onDone?(area)
+        path.close()
+        line.path = path.cgPath
+        finish(area)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {

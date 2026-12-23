@@ -1,0 +1,44 @@
+---
+title: Documents, tabs and PDF import design
+description: Agreed plan for ruled A4 pages, a Copy / Send to AI selection menu, PDF import, tabs, side by side and pasted pictures
+tags: [PencilKit, PDFKit, RuledPaper, UIEditMenuInteraction, tabs, side-by-side, pdf-import, google-drive]
+updated: 2026-12-23
+---
+# Documents, tabs and PDF import design
+
+Agreed on 2026-12-23. The purpose of the notebook is to help the user learn: read a textbook
+and write notes about it. See also [AI notebook design](ai-notebook.md).
+
+## Step A: ruled pages and selection menu
+
+- The page size of 1024 x 1448 points already has A4 proportions. Lines are 8 mm apart.
+- Lines are on the screen and in PDFs, but not in the picture for Claude.
+- After the user circles an area, a menu shows **Copy** and **Send to AI**.
+- Copy puts ink (`com.apple.drawing`) and a PNG on the pasteboard. A selection with only AI
+  notes gives text. A stroke is selected if at least half of it is in the area.
+
+## Step B: documents, tabs and PDF import
+
+- A document is a notebook or a PDF. Present pages become the first notebook, with no loss.
+- PDF import uses the iPad file picker. Google Drive is there if its app is installed, so
+  our app needs no Google sign-in. The app keeps its own copy of the PDF.
+- The user can write on PDF pages. Ask sends the PDF page and the ink.
+- Each open document is a tab, and each tab remembers its page.
+- The backup must include the documents and the PDF files, and Restore must return them.
+- Merge the backup before this step, because this step changes how pages are stored.
+
+## Step C: side by side and pasted pictures
+
+- A button shows two tabs next to each other, each with its own page and zoom.
+- Copy from a PDF gives a picture, and also text if the PDF has text.
+- A pasted picture is a new item under the ink. The user can move it and change its size.
+
+## Later
+
+Ask modes (Hint, Check, Explain, Answer), follow-up on a note, quiz, review schedule.
+
+## Required tests
+
+- Page logic: line positions, stroke selection, and later the change from pages to documents.
+- GitHub Mac: menu screenshot, copy, paste and undo, and later PDF import, tabs and restore.
+- By hand: circle with the Pencil, the menu, paste, and import from Google Drive.

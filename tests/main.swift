@@ -43,6 +43,24 @@ check(saved == queue, "the queue is the same after a restart")
 queue.sentDeleted([three])
 check(queue.isEmpty, "a sent deletion leaves the queue")
 
+// Ruled paper
+check(abs(RuledPaper.spacing - 39) < 0.1, "lines are 8 mm apart on A4 paper")
+check(RuledPaper.lines.allSatisfy { $0 > 0 && $0 < PageGeometry.size.height }, "all lines are on the page")
+check(RuledPaper.lines.count > 30, "the page is full of lines")
+
+// Selection
+let circle = CGRect(x: 100, y: 100, width: 200, height: 100)
+check(Selection.includes(CGRect(x: 120, y: 120, width: 50, height: 20), in: circle), "ink in the circle is selected")
+check(Selection.includes(CGRect(x: 80, y: 120, width: 60, height: 20), in: circle), "ink that is mostly in the circle is selected")
+check(!Selection.includes(CGRect(x: 280, y: 120, width: 60, height: 20), in: circle), "ink that is mostly outside is not selected")
+check(!Selection.includes(CGRect(x: 500, y: 500, width: 60, height: 20), in: circle), "ink outside is not selected")
+let copied = CGRect(x: 100, y: 100, width: 200, height: 50)
+let middle = copied.offsetBy(dx: Selection.offset(of: copied, toCenter: CGPoint(x: 512, y: 700)).dx,
+                             dy: Selection.offset(of: copied, toCenter: CGPoint(x: 512, y: 700)).dy)
+check(middle.midX == 512 && middle.midY == 700, "pasted ink is in the center")
+let corner = Selection.offset(of: copied, toCenter: CGPoint(x: 1020, y: 1445))
+check(PageGeometry.rect.contains(copied.offsetBy(dx: corner.dx, dy: corner.dy)), "pasted ink stays on the page")
+
 // Note placement
 let ink = CGRect(x: 100, y: 200, width: 400, height: 80)
 let near = placed(ink, [ink])

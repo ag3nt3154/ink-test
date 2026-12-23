@@ -6,6 +6,31 @@ enum PageGeometry {
     static let rect = CGRect(origin: .zero, size: size)
 }
 
+/// A4 paper with lines, 8 mm apart.
+enum RuledPaper {
+    static let spacing = 8 * PageGeometry.size.width / 210
+    static let lines: [CGFloat] = Array(
+        stride(from: 3 * spacing, through: PageGeometry.size.height - spacing, by: spacing)
+    )
+}
+
+enum Selection {
+    /// A circle is never exact, so a stroke counts if at least half of it is in the area.
+    static func includes(_ item: CGRect, in area: CGRect) -> Bool {
+        let common = item.intersection(area)
+        guard !common.isNull, item.width > 0, item.height > 0 else { return false }
+        return common.width * common.height >= 0.5 * item.width * item.height
+    }
+
+    /// Moves an item to a center point, but keeps it on the page.
+    static func offset(of item: CGRect, toCenter center: CGPoint) -> CGVector {
+        let page = PageGeometry.rect
+        let x = min(max(0, center.x - item.width / 2), max(0, page.maxX - item.width))
+        let y = min(max(0, center.y - item.height / 2), max(0, page.maxY - item.height))
+        return CGVector(dx: x - item.minX, dy: y - item.minY)
+    }
+}
+
 enum PictureScale {
     // Limits for Claude pictures. A larger picture is made smaller before Claude sees it,
     // and then the returned positions would not match the picture that we sent.

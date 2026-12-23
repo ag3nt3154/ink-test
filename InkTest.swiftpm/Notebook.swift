@@ -159,11 +159,12 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     }
 
     func pickArea() {
-        guard ready() else { return }
         picking = true
-        canvas.pickArea { [weak self] area in
+        canvas.pickArea([
+            .init(title: "Copy", icon: "doc.on.doc") { [weak self] in self?.copy($0) },
+            .init(title: "Send to AI", icon: "sparkles") { [weak self] in self?.ask(area: $0) }
+        ]) { [weak self] in
             self?.picking = false
-            self?.ask(area: area)
         }
     }
 
@@ -221,6 +222,40 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         pageChanged(id)
         savePages()
         if i == index { canvas.notesLayer.show(pages[i].notes) }
+    }
+
+    // MARK: Copy and paste
+
+    private static let inkType = "com.apple.drawing"
+
+    /// Copies ink and a picture of it. If the area has only AI notes, it copies their text.
+    func copy(_ area: CGRect) {
+        let strokes = canvas.drawing.strokes.filter { Selection.includes($0.renderBounds, in: area) }
+        let notes = pages[index].notes.filter { Selection.includes($0.frame, in: area) }
+        if !strokes.isEmpty {
+            let ink = PKDrawing(strokes: strokes)
+            let bounds = notes.reduce(ink.bounds) { $0.union($1.frame) }.insetBy(dx: -12, dy: -12)
+            UIPasteboard.general.setItems([[
+                Self.inkType: ink.dataRepresentation(),
+                "public.png": PageRenderer.png(drawing: ink, notes: notes, area: bounds, scale: 2)
+            ]])
+        } else if !notes.isEmpty {
+            UIPasteboard.general.string = notes.map(\.text).joined(separator: "\n\n")
+        } else {
+            message = "There is nothing to copy here."
+        }
+    }
+
+    func paste() {
+        guard let data = UIPasteboard.general.data(forPasteboardType: Self.inkType),
+              let ink = try? PKDrawing(data: data), !ink.strokes.isEmpty else {
+            message = "There is no copied ink. Circle some ink and tap Copy first."
+            return
+        }
+        let move = Selection.offset(of: ink.bounds, toCenter: canvas.visibleCenter)
+        let moved = ink.transformed(using: CGAffineTransform(translationX: move.dx, y: move.dy))
+        canvas.change(to: canvas.drawing.appending(moved))
+        canvasViewDrawingDidChange(canvas)
     }
 
     // MARK: Files
@@ -337,6 +372,7 @@ extension Notebook {
                 await restore()
             }
         }
+        if ProcessInfo.processInfo.arguments.contains("--sample-select") { sampleSelect() }
         guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
         let strokes = [150.0, 400.0, 1000.0].map { top in
             let points = (0..<120).map { i in
@@ -356,6 +392,28 @@ extension Notebook {
         Task {
             try? await Task.sleep(for: .seconds(2))
             ask()
+        }
+    }
+
+    /// Shows the menu for a screenshot, then copies, pastes and undoes, and writes the results.
+    private func sampleSelect() {
+        let area = CGRect(x: 80, y: 100, width: 520, height: 110)
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            pickArea()
+            canvas.circleForTest(area)
+            try? await Task.sleep(for: .seconds(10))
+            cancelPicking()
+            var counts = [canvas.drawing.strokes.count]
+            copy(area)
+            paste()
+            counts.append(canvas.drawing.strokes.count)
+            try? await Task.sleep(for: .seconds(5))
+            canvas.undoManager?.undo()
+            counts.append(canvas.drawing.strokes.count)
+            let picture = UIPasteboard.general.data(forPasteboardType: "public.png")?.count ?? 0
+            let result = counts.map(String.init).joined(separator: " ") + (picture > 1000 ? " picture" : "")
+            write(Data(result.utf8), to: .documentsDirectory.appending(path: "select-test.txt"))
         }
     }
 }

@@ -96,6 +96,20 @@ jobs:
           test "$(jq -c .pages "$BACKUP/notebook.json" | tr -d ' ')" = "[\"$ID\"]"
           cat "$BACKUP/notebook.json"
 
+      - name: Test the selection menu, copy, paste and undo
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-select
+          sleep 9
+          xcrun simctl io "$UDID" screenshot "$OUT/4-menu.png"
+          sleep 6
+          xcrun simctl io "$UDID" screenshot "$OUT/5-pasted.png"
+          sleep 8
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
+          cat "$DATA/select-test.txt"
+          test "$(cat "$DATA/select-test.txt")" = "3 4 3 picture"
+
       - name: Build unsigned app file for iPad
         run: |
           xcodebuild build -scheme InkTest -configuration Release \

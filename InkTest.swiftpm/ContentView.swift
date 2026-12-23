@@ -10,6 +10,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             CanvasView(canvas: notebook.canvas, fingerDraws: fingerDraws)
+                .background(.white)
                 .ignoresSafeArea(edges: .bottom)
                 .navigationTitle("Page \(notebook.index + 1) of \(notebook.pages.count)")
                 .navigationBarTitleDisplayMode(.inline)
@@ -82,13 +83,14 @@ struct ContentView: View {
                 Button("Cancel") { notebook.cancelPicking() }
             } else {
                 if let options = notebook.options { modelMenu(options) }
-                Button("Circle", systemImage: "lasso") { notebook.pickArea() }
+                Button("Select", systemImage: "lasso") { notebook.pickArea() }
                 Button("Ask") { notebook.ask() }
             }
             Menu("More", systemImage: "ellipsis.circle") {
                 Text(notebook.status)
                 Text(notebook.backupStatus)
                 if let model = notebook.lastModel { Text("Last answer: \(model)") }
+                Button("Paste ink", systemImage: "doc.on.clipboard") { notebook.paste() }
                 Toggle("Finger draws", isOn: $fingerDraws)
                 Button("Export PDF", systemImage: "square.and.arrow.up") {
                     pdf = notebook.exportPDF().map { SharedFile(url: $0) }
