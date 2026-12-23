@@ -207,12 +207,17 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         }
         let sent = Date()
         let client = connection.client
-        question.model = options?.model(for: model).id
-        question.effort = options?.effort(for: effort).id
+        let (model, effort, saved) = (model, effort, options)
         asking = true
         Task { [question] in
             defer { asking = false }
             do {
+                // At the first use the list can still be on its way. The user's choice must count.
+                var options = saved
+                if options == nil { options = try await client.check() }
+                var question = question
+                question.model = options?.model(for: model).id
+                question.effort = options?.effort(for: effort).id
                 let reply = try await client.ask(question)
                 // Explain or Ask looks at one area only, so other new ink still waits for Continue.
                 if mode == .continue, let i = pages.firstIndex(where: { $0.id == page.id }) {
@@ -436,10 +441,8 @@ extension Notebook {
         let strokes = [150.0, 400.0, 1000.0].map(sampleStroke)
         canvas.drawing = PKDrawing(strokes: strokes)
         canvasViewDrawingDidChange(canvas)
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            ask(.continue)
-        }
+        // Immediately, so that the app does not have the list of models yet.
+        ask(.continue)
     }
 
     private func sampleStroke(top: Double) -> PKStroke {
