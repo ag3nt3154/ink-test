@@ -79,12 +79,54 @@ struct PCClient {
     private struct PageOrder: Encodable {
         let pages: [UUID]
         let deleted: [UUID]
+        let documents: [UUID]
+        let deletedDocuments: [UUID]
     }
 
-    private struct PageList: Decodable { let pages: [UUID] }
+    /// What the PC has. An old server does not send documents and PDF files.
+    struct BackupList: Decodable {
+        let pages: [UUID]
+        let documents: [UUID]?
+        let pdfs: [UUID]?
+    }
 
-    func backupPages() async throws -> [UUID] {
-        try decode(PageList.self, try await send("backup", body: nil, timeout: 15)).pages
+    func backupList() async throws -> BackupList {
+        try decode(BackupList.self, try await send("backup", body: nil, timeout: 15))
+    }
+
+    func backupDocument(_ id: UUID) async throws -> Document {
+        try decode(Document.self, try await send("backup/document/\(id.uuidString)", body: nil, timeout: 60))
+    }
+
+    func backUp(_ document: Document) async throws {
+        let body = try JSONEncoder().encode(document.outline)
+        _ = try await send("backup/document/\(document.id.uuidString)", body: body, timeout: 60)
+    }
+
+    /// A textbook can be large, so the file does not go through the memory of the app.
+    func backUpPDF(_ id: UUID, file: URL) async throws {
+        var request = try self.request("backup/pdf/\(id.uuidString)", timeout: 120)
+        request.httpMethod = "POST"
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.upload(for: request, fromFile: file)
+        } catch {
+            throw Failure.notReached(error.localizedDescription)
+        }
+        try check(response, data)
+    }
+
+    func backupPDF(_ id: UUID, to file: URL) async throws {
+        let request = try self.request("backup/pdf/\(id.uuidString)", timeout: 120)
+        let (temporary, response): (URL, URLResponse)
+        do {
+            (temporary, response) = try await URLSession.shared.download(for: request)
+        } catch {
+            throw Failure.notReached(error.localizedDescription)
+        }
+        try check(response, Data())
+        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: temporary, to: file)
     }
 
     func backupPage(_ id: UUID) async throws -> PageCopy {
@@ -96,8 +138,13 @@ struct PCClient {
         _ = try await send("backup/\(page.id.uuidString)", body: body, timeout: 60)
     }
 
-    func setBackupOrder(_ pages: [UUID], deleted: [UUID]) async throws {
-        let body = try JSONEncoder().encode(PageOrder(pages: pages, deleted: deleted))
+    func setBackupOrder(
+        _ pages: [UUID], deleted: Set<UUID>, documents: [UUID], deletedDocuments: Set<UUID>
+    ) async throws {
+        let body = try JSONEncoder().encode(PageOrder(
+            pages: pages, deleted: Array(deleted),
+            documents: documents, deletedDocuments: Array(deletedDocuments)
+        ))
         _ = try await send("backup", body: body, timeout: 30)
     }
 
@@ -109,15 +156,28 @@ struct PCClient {
         }
     }
 
-    private func send(_ path: String, body: Data?, timeout: TimeInterval) async throws -> Data {
+    private func request(_ path: String, timeout: TimeInterval) throws -> URLRequest {
         let host = address.trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty, let url = URL(string: "http://\(host)/\(path)"), url.host != nil else {
             throw Failure.badAddress
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.setValue("Bearer \(code)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func check(_ response: URLResponse, _ data: Data) throws {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            let message = try? JSONDecoder().decode(ServerError.self, from: data).error
+            throw Failure.refused(message ?? "The PC returned error \(status).")
+        }
+    }
+
+    private func send(_ path: String, body: Data?, timeout: TimeInterval) async throws -> Data {
+        var request = try self.request(path, timeout: timeout)
         request.httpMethod = body == nil ? "GET" : "POST"
         request.httpBody = body
-        request.setValue("Bearer \(code)", forHTTPHeaderField: "Authorization")
 
         let data: Data, response: URLResponse
         do {
@@ -125,11 +185,7 @@ struct PCClient {
         } catch {
             throw Failure.notReached(error.localizedDescription)
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else {
-            let message = try? JSONDecoder().decode(ServerError.self, from: data).error
-            throw Failure.refused(message ?? "The PC returned error \(status).")
-        }
+        try check(response, data)
         return data
     }
 }

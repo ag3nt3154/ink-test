@@ -1,11 +1,12 @@
+import PDFKit
 import PencilKit
 
-/// Owns the pages, saves them, and sends them to the PC.
+/// Owns the documents, saves them, and sends them to the PC.
 @MainActor
 final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     let canvas = InkCanvasView()
-    @Published private(set) var pages: [Page] = []
-    @Published private(set) var index = 0
+    @Published private(set) var library = Library()
+    @Published private(set) var importing = false
     @Published private(set) var asking = false
     @Published private(set) var picking = false
     @Published private(set) var status = "Saved"
@@ -37,8 +38,12 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(backupQueue), forKey: "backup-queue") }
     }
 
-    private static func savedQueue() -> BackupQueue {
-        UserDefaults.standard.data(forKey: "backup-queue")
+    var documentQueue = Notebook.savedQueue("document-queue") {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(documentQueue), forKey: "document-queue") }
+    }
+
+    private static func savedQueue(_ key: String = "backup-queue") -> BackupQueue {
+        UserDefaults.standard.data(forKey: key)
             .flatMap { try? JSONDecoder().decode(BackupQueue.self, from: $0) } ?? BackupQueue()
     }
 
@@ -47,14 +52,22 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         backupSoon()
     }
 
+    private func documentChanged(_ id: UUID) {
+        documentQueue.pageChanged(id)
+        backupSoon()
+    }
+
     private let folder = URL.documentsDirectory
-    private var indexURL: URL { folder.appending(path: "notebook.json") }
+    private var libraryURL: URL { folder.appending(path: "library.json") }
+    /// The page list of version 0.7 and older. The app only reads it, so it stays as a copy.
+    private var oldPagesURL: URL { folder.appending(path: "notebook.json") }
+    private var openPDFs: [UUID: PDFDocument] = [:]
     private var pendingSave: Task<Void, Never>?
 
     override init() {
         super.init()
-        loadPages()
-        showPage(0)
+        loadLibrary()
+        showCurrentPage()
         canvas.delegate = self
         canvas.notesLayer.onMove = { [weak self] id, point in
             self?.changeNote(id) { $0.x = point.x; $0.y = point.y }
@@ -70,54 +83,173 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     // MARK: Pages
 
+    var pages: [Page] { library.document.pages }
+    var index: Int { library.document.index }
+
+    private func content(of page: Page) -> PageContent {
+        let isOpen = page.id == pages[index].id
+        return PageContent(
+            ink: isOpen ? canvas.drawing : loadInk(page.id), notes: page.notes, sheet: sheet(for: page)
+        )
+    }
+
+    func content(ofPage id: UUID) -> PageContent? {
+        library[page: id].map { content(of: $0) }
+    }
+
+    private func sheet(for page: Page) -> PDFSheet? {
+        guard let number = page.pdfPage, let document = library.document(ofPage: page.id) else { return nil }
+        return pdf(of: document.id)?.page(at: number).map(PDFSheet.init)
+    }
+
+    private func pdf(of id: UUID) -> PDFDocument? {
+        if let pdf = openPDFs[id] { return pdf }
+        openPDFs[id] = PDFDocument(url: pdfURL(id))
+        return openPDFs[id]
+    }
+
     func showPage(_ newIndex: Int) {
         guard pages.indices.contains(newIndex) else { return }
+        leavePage()
+        library.document.index = newIndex
+        saveLibrary()
+        showCurrentPage()
+    }
+
+    /// The canvas has the ink of the open page, so save it before a different page opens.
+    private func leavePage() {
         saveNow()
         cancelPicking()
-        index = newIndex
-        canvas.drawing = loadInk(pages[index].id)
+    }
+
+    private func showCurrentPage() {
+        let page = pages[index]
+        let sheet = self.sheet(for: page)
+        if page.pdfPage != nil, sheet == nil { message = "The app cannot read the PDF file of this document." }
+        canvas.paper.show(sheet)
+        canvas.drawing = loadInk(page.id)
         // Undo must not bring ink from a different page onto this one.
         canvas.undoManager?.removeAllActions()
-        canvas.notesLayer.show(pages[index].notes)
+        canvas.notesLayer.show(page.notes)
     }
 
     func addPage() {
         let page = Page()
-        pages.insert(page, at: index + 1)
-        savePages()
+        library.document.pages.insert(page, at: index + 1)
+        documentChanged(library.current)
         pageChanged(page.id)
         showPage(index + 1)
     }
 
+    /// The user can remove pages with lines, but not the pages of a PDF.
+    var canDeletePage: Bool { pages[index].pdfPage == nil }
+
     func deletePage() {
-        pendingSave?.cancel()
-        pendingSave = nil
+        guard canDeletePage else { return }
+        dropPendingSave()
         let old = pages[index]
-        var rest = pages
-        rest.remove(at: index)
-        if rest.isEmpty { rest = [Page()] }
-        index = min(index, rest.count - 1)
-        pages = rest
-        savePages()
-        try? FileManager.default.removeItem(at: inkURL(old.id))
-        backupQueue.pageDeleted(old.id)
-        backupSoon()
-        showPage(index)
+        library.document.pages.remove(at: index)
+        documentChanged(library.current)
+        // A document has at least one page, so the last page is replaced by a new one.
+        if !pages.contains(where: { $0.id == old.id }), pages.count == 1 { pageChanged(pages[0].id) }
+        forget(old)
+        saveLibrary()
+        showCurrentPage()
     }
 
-    func addRestored(_ restored: [Page]) {
-        saveNow()
-        // A new install has one page with nothing on it.
-        let blank = pages.count == 1 && pages[0].notes.isEmpty && canvas.drawing.strokes.isEmpty
-        if blank {
-            backupQueue.pageDeleted(pages[0].id)
-            try? FileManager.default.removeItem(at: inkURL(pages[0].id))
-            pages = restored
-        } else {
-            pages += restored
+    private func dropPendingSave() {
+        pendingSave?.cancel()
+        pendingSave = nil
+    }
+
+    private func forget(_ page: Page) {
+        try? FileManager.default.removeItem(at: inkURL(page.id))
+        backupQueue.pageDeleted(page.id)
+        backupSoon()
+    }
+
+    // MARK: Documents and tabs
+
+    func openDocument(_ id: UUID) {
+        guard id != library.current else { return }
+        leavePage()
+        library.open(id)
+        saveLibrary()
+        showCurrentPage()
+    }
+
+    func closeTab(_ id: UUID) {
+        let isOpen = id == library.current
+        if isOpen { leavePage() }
+        library.close(id)
+        openPDFs[id] = nil
+        saveLibrary()
+        if isOpen { showCurrentPage() }
+    }
+
+    func addNotebook() {
+        let count = library.documents.filter { !$0.isPDF }.count
+        add(Document(name: "Notebook \(count + 1)"))
+    }
+
+    private func add(_ document: Document) {
+        library.add(document)
+        documentChanged(document.id)
+        openDocument(document.id)
+    }
+
+    func rename(_ id: UUID, to name: String) {
+        library.rename(id, to: name)
+        documentChanged(id)
+        saveLibrary()
+    }
+
+    func deleteDocument(_ id: UUID) {
+        guard let document = library.documents.first(where: { $0.id == id }) else { return }
+        let isOpen = id == library.current
+        if isOpen {
+            cancelPicking()
+            dropPendingSave()
         }
-        savePages()
-        showPage(blank ? 0 : index)
+        library.delete(id)
+        openPDFs[id] = nil
+        document.pages.forEach(forget)
+        try? FileManager.default.removeItem(at: pdfURL(id))
+        documentQueue.pageDeleted(id)
+        saveLibrary()
+        if isOpen { showCurrentPage() }
+    }
+
+    /// Returns false if the import failed. Then there is a message for the user.
+    func importPDF(_ url: URL) async -> Bool {
+        guard !importing else { return false }
+        importing = true
+        defer { importing = false }
+        let id = UUID()
+        let target = pdfURL(id)
+        do {
+            let count = try await Task.detached { try PDFImport.copy(url, to: target) }.value
+            let name = url.deletingPathExtension().lastPathComponent
+            add(Document(id: id, name: name, isPDF: true, pages: (0..<count).map { Page(pdfPage: $0) }))
+            return true
+        } catch {
+            message = "The import failed: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func addRestored(_ restored: [Document]) {
+        saveNow()
+        // A new install has one notebook with one page and nothing on it.
+        let only = library.documents[0]
+        let blank = library.documents.count == 1 && !only.isPDF && pages.count == 1
+            && pages[0].notes.isEmpty && canvas.drawing.strokes.isEmpty
+        for document in restored { library.add(document) }
+        if blank, let first = restored.first {
+            openDocument(first.id)
+            deleteDocument(only.id)
+        }
+        saveLibrary()
         backupSoon()
     }
 
@@ -125,18 +257,18 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     func changeNote(_ id: UUID, _ change: (inout AINote) -> Void) {
         guard let i = pages[index].notes.firstIndex(where: { $0.id == id }) else { return }
-        change(&pages[index].notes[i])
+        change(&library.document.pages[index].notes[i])
         notesChanged()
     }
 
     func deleteNote(_ id: UUID) {
-        pages[index].notes.removeAll { $0.id == id }
+        library.document.pages[index].notes.removeAll { $0.id == id }
         notesChanged()
     }
 
     private func notesChanged() {
         pageChanged(pages[index].id)
-        savePages()
+        saveLibrary()
         canvas.notesLayer.show(pages[index].notes)
     }
 
@@ -182,13 +314,16 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         let page = pages[index]
         let area = (area ?? PageGeometry.rect).insetBy(dx: -12, dy: -12)
             .intersection(PageGeometry.rect).integral
-        guard canvas.drawing.strokes.contains(where: { $0.renderBounds.intersects(area) }) else {
+        let content = self.content(of: page)
+        // The user can also ask about the text of a PDF, but only new ink can continue.
+        let hasText = mode != .continue && content.sheet?.rect.intersects(area) == true
+        guard hasText || canvas.drawing.strokes.contains(where: { $0.renderBounds.intersects(area) }) else {
             message = "There is no ink here. Write something first."
             return
         }
         let scale = PictureScale.best(for: area.size)
         func picture(_ area: CGRect, _ scale: Double) -> Data {
-            PageRenderer.png(drawing: canvas.drawing, notes: page.notes, area: area, scale: scale)
+            PageRenderer.png(content, area: area, scale: scale)
         }
         func box(_ rect: CGRect, _ scale: Double) -> [Double] {
             [rect.minX, rect.minY, rect.maxX, rect.maxY].map { $0 * scale }
@@ -220,9 +355,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
                 question.effort = options?.effort(for: effort).id
                 let reply = try await client.ask(question)
                 // Explain or Ask looks at one area only, so other new ink still waits for Continue.
-                if mode == .continue, let i = pages.firstIndex(where: { $0.id == page.id }) {
-                    pages[i].answered = sent
-                }
+                if mode == .continue { library[page: page.id]?.answered = sent }
                 lastModel = reply.model
                 add(reply.notes, to: page.id, area: area, scale: scale)
             } catch {
@@ -238,21 +371,23 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     /// The user can write or change the page while the PC works, so this reads the page again.
     private func add(_ answers: [PCClient.Answer], to id: UUID, area: CGRect, scale: Double) {
-        guard let i = pages.firstIndex(where: { $0.id == id }) else { return }
-        let ink = i == index ? canvas.drawing : loadInk(id)
-        var obstacles = ink.strokes.map(\.renderBounds) + pages[i].notes.map(\.frame)
+        guard var page = library[page: id] else { return }
+        let content = self.content(of: page)
+        var obstacles = content.ink.strokes.map(\.renderBounds) + page.notes.map(\.frame)
+        let printed = content.sheet?.textLines ?? []
         for answer in answers where !answer.text.isEmpty {
             let anchor = PictureScale.pageRect(box: answer.box, area: area, scale: scale) ?? area
             let point = NotePlacer.place(
-                size: NoteStyle.size(of: answer.text), near: anchor, avoiding: obstacles
+                size: NoteStyle.size(of: answer.text), near: anchor, avoiding: obstacles, andText: printed
             )
             let note = AINote(text: answer.text, x: point.x, y: point.y)
-            pages[i].notes.append(note)
+            page.notes.append(note)
             obstacles.append(note.frame)
         }
+        library[page: id] = page
         pageChanged(id)
-        savePages()
-        if i == index { canvas.notesLayer.show(pages[i].notes) }
+        saveLibrary()
+        if id == pages[index].id { canvas.notesLayer.show(page.notes) }
     }
 
     // MARK: Copy and paste
@@ -270,7 +405,9 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
             let bounds = notes.reduce(ink.bounds) { $0.union($1.frame) }.insetBy(dx: -12, dy: -12)
             UIPasteboard.general.setItems([[
                 Self.inkType: ink.dataRepresentation(),
-                "public.png": PageRenderer.png(drawing: ink, notes: notes, area: bounds, scale: 2)
+                "public.png": PageRenderer.png(
+                    PageContent(ink: ink, notes: notes, sheet: nil), area: bounds, scale: 2
+                )
             ]])
         } else if !notes.isEmpty {
             UIPasteboard.general.string = notes.map(\.text).joined(separator: "\n\n")
@@ -306,8 +443,8 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         canvas.drawing = ink
         canvasViewDrawingDidChange(canvas)
         guard !removing.isEmpty || !adding.isEmpty else { return }
-        pages[index].notes.removeAll { note in removing.contains { $0.id == note.id } }
-        pages[index].notes += adding
+        library.document.pages[index].notes.removeAll { note in removing.contains { $0.id == note.id } }
+        library.document.pages[index].notes += adding
         notesChanged()
     }
 
@@ -326,13 +463,21 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     func exportPDF() -> URL? {
         saveNow()
-        let url = FileManager.default.temporaryDirectory.appending(path: "Notebook.pdf")
-        do {
-            try PageRenderer.pdf(pages: pages.map { (loadInk($0.id), $0.notes) }, to: url)
-            return url
-        } catch {
-            message = "The PDF export failed: \(error.localizedDescription)"
-            return nil
+        let document = library.document
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(document.fileName).pdf")
+        let written = Set(pagesWithContent(document).map(\.id))
+        let done = PageRenderer.write(document, source: pdf(of: document.id), to: url) { page in
+            written.contains(page.id) ? content(of: page) : nil
+        }
+        if !done { message = "The PDF export failed." }
+        return done ? url : nil
+    }
+
+    /// All pages with lines, but only the PDF pages that the user wrote on.
+    func pagesWithContent(_ document: Document) -> [Page] {
+        document.pages.filter { page in
+            page.pdfPage == nil || !page.notes.isEmpty || backupQueue.changed[page.id] != nil
+                || FileManager.default.fileExists(atPath: inkURL(page.id).path)
         }
     }
 
@@ -352,15 +497,20 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         pendingSave?.cancel()
         pendingSave = nil
         let id = pages[index].id
+        // A page that has no ink and never had ink needs no file.
+        if canvas.drawing.strokes.isEmpty, !FileManager.default.fileExists(atPath: inkURL(id).path) {
+            status = "Saved"
+            return
+        }
         let data = canvas.drawing.dataRepresentation()
         // Opening a page can also cause a save. Do not back up a page that did not change.
         if data != (try? Data(contentsOf: inkURL(id))) { pageChanged(id) }
         write(data, to: inkURL(id))
     }
 
-    private func savePages() {
+    private func saveLibrary() {
         do {
-            write(try JSONEncoder().encode(pages), to: indexURL)
+            write(try JSONEncoder().encode(library), to: libraryURL)
         } catch {
             message = "The app could not save: \(error.localizedDescription)"
         }
@@ -383,19 +533,22 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         folder.appending(path: "ink-\(id.uuidString).pkdrawing")
     }
 
-    private func loadPages() {
-        if FileManager.default.fileExists(atPath: indexURL.path) {
+    func pdfURL(_ id: UUID) -> URL {
+        folder.appending(path: "document-\(id.uuidString).pdf")
+    }
+
+    private func loadLibrary() {
+        let files = [libraryURL, oldPagesURL].filter { FileManager.default.fileExists(atPath: $0.path) }
+        if let file = files.first {
             do {
-                pages = try JSONDecoder().decode([Page].self, from: Data(contentsOf: indexURL))
+                library = try Library(data: Data(contentsOf: file))
             } catch {
-                keepBadFile(indexURL)
-                pages = pagesFromInkFiles()
+                keepBadFile(file)
+                let pages = pagesFromInkFiles()
+                library = Library(pages.isEmpty ? [] : [Document(name: "Recovered pages", pages: pages)])
             }
         }
-        if pages.isEmpty {
-            pages = [Page()]
-            savePages()
-        }
+        saveLibrary()
     }
 
     /// If the page list is damaged, the ink files can still give the pages back.
@@ -437,6 +590,7 @@ extension Notebook {
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--sample-select") { sampleSelect() }
+        if ProcessInfo.processInfo.arguments.contains("--sample-pdf") { samplePDF() }
         guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
         let strokes = [150.0, 400.0, 1000.0].map(sampleStroke)
         canvas.drawing = PKDrawing(strokes: strokes)
@@ -505,6 +659,61 @@ extension Notebook {
             ask(.continue)
             await waitForAnswer()
         }
+    }
+
+    /// Imports a PDF, asks about a paragraph, changes tabs and pages, and exports the document.
+    private func samplePDF() {
+        let source = FileManager.default.temporaryDirectory.appending(path: "Sample book.pdf")
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard makeSamplePDF(source), await importPDF(source) else { return }
+            var results = ["pages \(pages.count)", "tabs \(library.tabs.count)"]
+            ask(.explain, area: CGRect(x: 100, y: 130, width: 824, height: 200))
+            await waitForAnswer()
+            results.append("notes \(pages[0].notes.count)")
+            let text = sheet(for: pages[0])?.textLines ?? []
+            let covered = pages[0].notes.contains { note in text.contains { $0.intersects(note.frame) } }
+            results.append(covered ? "a note covers text" : "\(text.count) lines free")
+            canvas.drawing = PKDrawing(strokes: [sampleStroke(top: 1000)])
+            canvasViewDrawingDidChange(canvas)
+            try? await Task.sleep(for: .seconds(10)) // Screenshot of page 1.
+            showPage(2)
+            try? await Task.sleep(for: .seconds(8)) // Screenshot of the turned page.
+            showPage(1)
+            let (book, other) = (library.current, library.tabs[0])
+            openDocument(other)
+            results.append("notebook page \(index + 1)")
+            openDocument(book)
+            results.append("book page \(index + 1)")
+            let files = pages.map { FileManager.default.fileExists(atPath: inkURL($0.id).path) ? "1" : "0" }
+            results.append("ink files \(files.joined())")
+            let export = exportPDF().flatMap { PDFDocument(url: $0) }
+            results.append("export \(export?.pageCount ?? 0)")
+            results.append(export?.page(at: 1)?.string?.contains("Slide") == true ? "with text" : "no text")
+            write(Data(results.joined(separator: ", ").utf8), to: .documentsDirectory.appending(path: "pdf-test.txt"))
+        }
+    }
+
+    /// A page of text, a wide slide, and a page that is turned by 90 degrees.
+    private func makeSamplePDF(_ url: URL) -> Bool {
+        let result = PDFDocument()
+        let sizes = [CGSize(width: 612, height: 792), CGSize(width: 960, height: 540), CGSize(width: 792, height: 612)]
+        for (i, size) in sizes.enumerated() {
+            let data = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { context in
+                context.beginPage()
+                let title = ["1 Derivatives", "Slide: the chain rule", "Turned page"][i]
+                title.draw(at: CGPoint(x: 72, y: 48), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 24)])
+                for line in 0..<(i == 1 ? 4 : 9) {
+                    "The derivative of f at x is the slope of the tangent line. Line \(line + 1)".draw(
+                        at: CGPoint(x: 72, y: 90 + Double(line) * 22), withAttributes: [.font: UIFont.systemFont(ofSize: 14)]
+                    )
+                }
+            }
+            guard let page = PDFDocument(data: data)?.page(at: 0)?.copy() as? PDFPage else { return false }
+            if i == 2 { page.rotation = 90 }
+            result.insert(page, at: i)
+        }
+        return result.write(to: url)
     }
 
     private func waitForAnswer() async {

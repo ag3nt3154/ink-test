@@ -6,12 +6,29 @@ enum PageGeometry {
     static let rect = CGRect(origin: .zero, size: size)
 }
 
+enum PDFPlacement {
+    /// A PDF page is as large as possible at the top of our page. A wide slide leaves space below it.
+    static func rect(for size: CGSize) -> CGRect {
+        let page = PageGeometry.size
+        guard size.width > 0, size.height > 0 else { return PageGeometry.rect }
+        let scale = min(page.width / size.width, page.height / size.height)
+        let width = size.width * scale
+        return CGRect(x: (page.width - width) / 2, y: 0, width: width, height: size.height * scale)
+    }
+}
+
 /// A4 paper with lines, 7 mm apart.
 enum RuledPaper {
     static let spacing = 7 * PageGeometry.size.width / 210
     static let lines: [CGFloat] = Array(
         stride(from: 3 * spacing, through: PageGeometry.size.height - spacing, by: spacing)
     )
+
+    /// The lines in the space below a PDF page. A normal page has all lines.
+    static func lines(below pdf: CGRect?) -> [CGFloat] {
+        guard let pdf else { return lines }
+        return lines.filter { $0 >= pdf.maxY + spacing }
+    }
 }
 
 enum Selection {
@@ -85,7 +102,21 @@ enum NotePlacer {
     static let gap = 8.0
 
     /// The free position nearest to `anchor`. It prefers the space below or beside the ink.
-    static func place(size: CGSize, near anchor: CGRect, avoiding obstacles: [CGRect]) -> CGPoint {
+    /// A note can cover the text of a PDF if there is no other space, but not the user's ink.
+    static func place(
+        size: CGSize, near anchor: CGRect, avoiding obstacles: [CGRect], andText text: [CGRect] = []
+    ) -> CGPoint {
+        let limits = PageGeometry.rect.insetBy(dx: margin, dy: margin)
+        // On a full page, a note on top of ink is better than no note: the user can move it.
+        return (text.isEmpty ? nil : free(size, near: anchor, avoiding: obstacles + text))
+            ?? free(size, near: anchor, avoiding: obstacles)
+            ?? CGPoint(
+                x: min(max(anchor.minX, limits.minX), max(limits.minX, limits.maxX - size.width)),
+                y: min(max(anchor.maxY + gap, limits.minY), max(limits.minY, limits.maxY - size.height))
+            )
+    }
+
+    private static func free(_ size: CGSize, near anchor: CGRect, avoiding obstacles: [CGRect]) -> CGPoint? {
         let limits = PageGeometry.rect.insetBy(dx: margin, dy: margin)
         let maxX = max(limits.minX, limits.maxX - size.width)
         let maxY = max(limits.minY, limits.maxY - size.height)
@@ -101,11 +132,7 @@ enum NotePlacer {
                 best = (rect.origin, newCost)
             }
         }
-        // On a full page, a note on top of ink is better than no note: the user can move it.
-        return best?.point ?? CGPoint(
-            x: min(max(anchor.minX, limits.minX), maxX),
-            y: min(max(anchor.maxY + gap, limits.minY), maxY)
-        )
+        return best?.point
     }
 
     private static func cost(of rect: CGRect, near anchor: CGRect) -> Double {

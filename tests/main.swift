@@ -43,6 +43,65 @@ check(saved == queue, "the queue is the same after a restart")
 queue.sentDeleted([three])
 check(queue.isEmpty, "a sent deletion leaves the queue")
 
+// Documents and tabs
+let oldFile = Data("""
+[{"notes":[{"id":"46CED232-B793-4640-A3F7-4CD83D5C82F5","text":"x = 6","x":104,"y":200}],"answered":819698603.2,
+"id":"9D42B19C-D4F0-4A0D-80EE-ACB43966D2EF","created":819698599.3},
+{"notes":[],"id":"9D42B19C-D4F0-4A0D-80EE-ACB43966D2E0","created":819698599.3}]
+""".utf8)
+let migrated = try Library(data: oldFile)
+check(migrated.documents.count == 1 && migrated.document.pages.count == 2, "old pages become the first notebook")
+check(migrated.document.pages[0].id.uuidString == "9D42B19C-D4F0-4A0D-80EE-ACB43966D2EF"
+      && migrated.document.pages[0].notes.first?.text == "x = 6"
+      && migrated.document.pages[0].answered != nil, "an old page keeps its id and its notes")
+check(!migrated.document.isPDF && migrated.tabs == [migrated.current], "the first notebook is open")
+check((try? Library(data: Data("{broken".utf8))) == nil, "a damaged file is an error")
+check(try Library(data: Data("[]".utf8)).document.pages.count == 1, "an empty old file gives one page")
+
+var library = Library()
+check(library.documents.count == 1 && library.document.pages.count == 1, "a new library has one notebook")
+let first = library.current
+let book = Document(name: "Book", isPDF: true, pages: (0..<3).map { Page(pdfPage: $0) })
+library.add(book)
+check(library.current == first && library.tabs == [first], "a new document does not open")
+library.open(book.id)
+library.document.index = 2
+library.open(first)
+library.open(book.id)
+check(library.document.index == 2 && library.tabs == [first, book.id], "each tab remembers its page")
+check(try Library(data: JSONEncoder().encode(library)) == library, "the library is the same after a restart")
+let bookPage = book.pages[1].id
+library.open(first)
+library[page: bookPage]?.notes.append(AINote(text: "late answer", x: 0, y: 0))
+check(library[page: bookPage]?.notes.count == 1 && library.document(ofPage: bookPage)?.id == book.id,
+      "a note goes to a page in a different tab")
+check(library.documents[1].outline.pages.map(\.pdfPage) == [0, 1, 2]
+      && library.documents[1].outline.pages.allSatisfy { $0.notes.isEmpty }, "an outline has pages but no notes")
+library.document.index = 99
+check(library.document.index == 0, "a page number that does not exist is corrected")
+library.rename(book.id, to: "  ")
+check(library.documents[1].name == "Book", "an empty name is refused")
+library.close(first)
+check(library.current == book.id && library.documents.count == 2, "a closed document is not deleted")
+library.close(book.id)
+check(library.tabs == [book.id], "the last tab stays open")
+library.delete(book.id)
+check(library.current == first && library.tabs == [first], "after a delete a different document opens")
+library.delete(first)
+check(library.documents.count == 1 && library.current == library.documents[0].id, "there is always a document")
+check(Document(name: "a/b: c\n").fileName == "a-b- c-" && Document(name: "..").fileName == "Notebook", "safe file names")
+
+// PDF pages
+let letter = PDFPlacement.rect(for: CGSize(width: 612, height: 792))
+check(letter.width == 1024 && letter.minY == 0 && PageGeometry.rect.contains(letter), "a Letter page has the full width")
+let slide = PDFPlacement.rect(for: CGSize(width: 960, height: 540))
+check(slide == CGRect(x: 0, y: 0, width: 1024, height: 576), "a slide is at the top")
+check(RuledPaper.lines(below: slide).count > 15 && RuledPaper.lines(below: slide).allSatisfy { $0 > 576 },
+      "there are lines below a slide")
+let tall = PDFPlacement.rect(for: CGSize(width: 100, height: 1000))
+check(tall.height == 1448 && abs(tall.midX - 512) < 0.01, "a tall page is in the center")
+check(PDFPlacement.rect(for: .zero) == PageGeometry.rect, "an empty page size is accepted")
+
 // Ruled paper
 check(abs(RuledPaper.spacing - 34.13) < 0.1, "lines are 7 mm apart on A4 paper")
 check(RuledPaper.lines.allSatisfy { $0 > 0 && $0 < PageGeometry.size.height }, "all lines are on the page")
@@ -101,6 +160,15 @@ check(PageGeometry.rect.contains(raised) && !raised.intersects(bottom), "note at
 
 let full = placed(ink, [PageGeometry.rect])
 check(PageGeometry.rect.contains(full), "note on a full page is still on the page")
+
+let print1 = (0..<20).map { CGRect(x: 100, y: 100 + $0 * 40, width: 824, height: 24) }
+let question = CGRect(x: 100, y: 180, width: 824, height: 24)
+func onPDF(_ text: [CGRect]) -> CGRect {
+    CGRect(origin: NotePlacer.place(size: size, near: question, avoiding: [ink], andText: text), size: size)
+}
+check(!print1.contains { $0.intersects(onPDF(print1)) }, "a note does not cover the text of a PDF")
+let covered = onPDF([PageGeometry.rect])
+check(!covered.intersects(ink) && PageGeometry.rect.contains(covered), "on a full PDF page a note covers text, not ink")
 
 // Picture scale
 let pageScale = PictureScale.best(for: PageGeometry.size)

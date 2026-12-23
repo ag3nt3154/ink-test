@@ -1,12 +1,7 @@
 import CoreText
 import UIKit
 
-struct AINote: Codable, Identifiable, Equatable {
-    var id = UUID()
-    var text: String
-    var x: Double
-    var y: Double
-
+extension AINote {
     var frame: CGRect {
         // A new font can make an old note larger, but it must stay on the page.
         let size = NoteStyle.size(of: text)
@@ -16,14 +11,6 @@ struct AINote: Codable, Identifiable, Equatable {
             width: size.width, height: size.height
         )
     }
-}
-
-struct Page: Codable, Identifiable, Equatable {
-    var id = UUID()
-    var created = Date()
-    var notes: [AINote] = []
-    /// When the user sent the last Continue that got an answer. Newer ink is new for the next one.
-    var answered: Date?
 }
 
 /// One drawing method for the screen, the PDF and the picture for Claude.

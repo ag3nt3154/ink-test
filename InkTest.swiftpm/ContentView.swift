@@ -5,21 +5,28 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("finger-draws") private var fingerDraws = false
     @State private var confirmDelete = false
+    @State private var showLibrary = false
+    @State private var goToPage = false
+    @State private var pageNumber = ""
     @State private var pdf: SharedFile?
 
     var body: some View {
         NavigationStack {
-            CanvasView(canvas: notebook.canvas, fingerDraws: fingerDraws)
-                .background(.white)
+            VStack(spacing: 0) {
+                if notebook.library.tabs.count > 1 { TabStrip(notebook: notebook) }
+                CanvasView(canvas: notebook.canvas, fingerDraws: fingerDraws)
+                    .background(.white)
+            }
                 .ignoresSafeArea(edges: .bottom)
-                .navigationTitle("Page \(notebook.index + 1) of \(notebook.pages.count)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     pageButtons
+                    title
                     askButtons
                 }
         }
         .preferredColorScheme(.light)
+        .sheet(isPresented: $showLibrary, onDismiss: showPens) { LibraryView(notebook: notebook) }
         .sheet(isPresented: $notebook.needsConnection) {
             ConnectionView(connection: notebook.connection) { notebook.connection = $0 }
         }
@@ -31,6 +38,15 @@ struct ContentView: View {
             }
         }
         .sheet(item: $pdf) { ShareSheet(url: $0.url) }
+        .alert("Go to page", isPresented: $goToPage) {
+            TextField("1 to \(notebook.pages.count)", text: $pageNumber)
+                .keyboardType(.numberPad)
+            Button("Go") {
+                if let number = Int(pageNumber) { notebook.showPage(number - 1) }
+                showPens()
+            }
+            Button("Cancel", role: .cancel) { showPens() }
+        }
         .alert("Delete this page?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { notebook.deletePage() }
             Button("Cancel", role: .cancel) {}
@@ -58,11 +74,36 @@ struct ContentView: View {
     }
 
     private var hasMessage: Binding<Bool> {
-        Binding { notebook.message != nil } set: { if !$0 { notebook.message = nil } }
+        // The document list shows the message itself while it is open.
+        Binding { notebook.message != nil && !showLibrary } set: { if !$0 { notebook.message = nil } }
+    }
+
+    /// A text field takes the pen toolbar away from the page.
+    private func showPens() { notebook.canvas.becomeFirstResponder() }
+
+    private var title: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Button {
+                pageNumber = ""
+                goToPage = true
+            } label: {
+                HStack(spacing: 6) {
+                    // With more than one tab, the name is on the tab.
+                    if notebook.library.tabs.count == 1 {
+                        Text(notebook.library.document.name).fontWeight(.semibold).lineLimit(1)
+                    }
+                    Text("\(notebook.index + 1) of \(notebook.pages.count)").monospacedDigit()
+                }
+                .frame(maxWidth: 300)
+            }
+            .foregroundStyle(.primary)
+            .accessibilityHint("Goes to a page")
+        }
     }
 
     private var pageButtons: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
+            Button("Documents", systemImage: "books.vertical") { showLibrary = true }
             Button("Previous page", systemImage: "chevron.left") {
                 notebook.showPage(notebook.index - 1)
             }
@@ -105,6 +146,7 @@ struct ContentView: View {
                 Button("Delete page", systemImage: "trash", role: .destructive) {
                     confirmDelete = true
                 }
+                .disabled(!notebook.canDeletePage)
             }
         }
     }

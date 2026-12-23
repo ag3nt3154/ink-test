@@ -1,6 +1,6 @@
 import PencilKit
 
-/// Copies the pages to the PC, and gets them back after a new install.
+/// Copies the documents to the PC, and gets them back after a new install.
 extension Notebook {
     func backupSoon(after seconds: Double = 10) {
         backupTimer?.cancel()
@@ -19,15 +19,26 @@ extension Notebook {
         let client = connection.client
         var problem: Error?
         do {
-            let known = try await client.backupPages()
-            for id in backupQueue.uploads(local: pages.map(\.id), known: known) {
+            let known = try await client.backupList()
+            // First the documents, so that the PC knows the place of each page.
+            let documents = documentQueue.uploads(
+                local: library.documents.map(\.id), known: known.documents ?? library.documents.map(\.id)
+            )
+            let revisions = documentQueue.changed
+            if known.documents != nil {
+                for id in documents {
+                    guard let document = library.documents.first(where: { $0.id == id }) else { continue }
+                    try await client.backUp(document)
+                }
+            }
+            let local = library.documents.flatMap(pagesWithContent).map(\.id)
+            for id in backupQueue.uploads(local: local, known: known.pages) {
                 // The user can delete or change pages during the upload.
-                guard let page = pages.first(where: { $0.id == id }) else { continue }
+                guard let page = library[page: id], let content = content(ofPage: id) else { continue }
                 let revision = backupQueue.changed[id]
-                let ink = id == pages[index].id ? canvas.drawing : loadInk(id)
-                let pdf = PageRenderer.pdf(drawing: ink, notes: page.notes)
+                let pdf = PageRenderer.pdf(content)
                 do {
-                    try await client.backUp(page, ink: ink.dataRepresentation(), pdf: pdf)
+                    try await client.backUp(page, ink: content.ink.dataRepresentation(), pdf: pdf)
                     backupQueue.uploaded(id, revision: revision)
                 } catch PCClient.Failure.refused(let message) {
                     // One bad page must not stop the backup of the other pages.
@@ -35,8 +46,22 @@ extension Notebook {
                 }
             }
             let deleted = backupQueue.deleted
-            try await client.setBackupOrder(pages.map(\.id), deleted: Array(deleted))
+            let deletedDocuments = documentQueue.deleted
+            try await client.setBackupOrder(
+                library.documents.flatMap(pagesWithContent).map(\.id), deleted: deleted,
+                documents: library.documents.map(\.id), deletedDocuments: deletedDocuments
+            )
             backupQueue.sentDeleted(deleted)
+            if let pdfs = known.pdfs {
+                documentQueue.sentDeleted(deletedDocuments)
+                // The PDF files are large, so they are the last.
+                for document in library.documents where document.isPDF && !pdfs.contains(document.id) {
+                    try await client.backUpPDF(document.id, file: pdfURL(document.id))
+                }
+                for id in documents { documentQueue.uploaded(id, revision: revisions[id]) }
+            } else {
+                problem = PCClient.Failure.refused("The ink server on the PC is old. Start it again.")
+            }
         } catch {
             problem = error
         }
@@ -48,12 +73,12 @@ extension Notebook {
         case let error?:
             backupStatus = "Backup failed: \(error.localizedDescription)"
         }
-        if !backupQueue.isEmpty { backupSoon(after: problem == nil ? 10 : 120) }
+        if !backupQueue.isEmpty || !documentQueue.isEmpty { backupSoon(after: problem == nil ? 10 : 120) }
     }
 
     /// iPadOS gives a short time to finish work after the app leaves the screen.
     func backupInBackground() {
-        guard !backupQueue.isEmpty, connection.isComplete, backgroundTask == .invalid else { return }
+        guard !backupQueue.isEmpty || !documentQueue.isEmpty, connection.isComplete, backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
             self?.endBackgroundTask()
         }
@@ -69,7 +94,7 @@ extension Notebook {
         backgroundTask = .invalid
     }
 
-    /// Adds the pages that are not on this iPad. It never changes a page that is here.
+    /// Adds the documents and pages that are not on this iPad. It never changes a page that is here.
     func restore() async {
         guard connection.isComplete else {
             needsConnection = true
@@ -79,31 +104,59 @@ extension Notebook {
         restoring = true
         defer { restoring = false }
         let client = connection.client
-        var restored: [Page] = []
+        var restored: [Document] = []
+        var count = 0
         var failed = 0
         do {
-            let here = Set(pages.map(\.id))
-            for id in try await client.backupPages() where !here.contains(id) {
+            let list = try await client.backupList()
+            let here = Set(library.documents.map(\.id))
+            var missing = Set(list.pages).subtracting(library.documents.flatMap(\.pages).map(\.id))
+
+            func load(_ id: UUID) async throws -> Page? {
                 let copy = try await client.backupPage(id)
-                if (try? PKDrawing(data: copy.ink)) != nil, write(copy.ink, to: inkURL(id)) {
-                    restored.append(copy.page)
-                } else {
+                missing.remove(id)
+                guard (try? PKDrawing(data: copy.ink)) != nil, write(copy.ink, to: inkURL(id)) else {
                     failed += 1
+                    return nil
+                }
+                count += 1
+                return copy.page
+            }
+
+            for id in list.documents ?? [] where !here.contains(id) {
+                var document = try await client.backupDocument(id)
+                if document.isPDF {
+                    // The PDF is possibly not on the PC yet. Its pages then come back below.
+                    guard list.pdfs?.contains(id) == true else { continue }
+                    try await client.backupPDF(id, to: pdfURL(id))
+                }
+                for i in document.pages.indices where missing.contains(document.pages[i].id) {
+                    if let page = try await load(document.pages[i].id) { document.pages[i] = page }
+                }
+                restored.append(document)
+            }
+            // Pages that are in no document, for example from an old version of this app.
+            var others: [Page] = []
+            for id in list.pages where missing.contains(id) {
+                if var page = try await load(id) {
+                    page.pdfPage = nil
+                    others.append(page)
                 }
             }
+            if !others.isEmpty { restored.append(Document(name: "Restored pages", pages: others)) }
         } catch {
             message = error.localizedDescription
         }
         if restored.isEmpty {
             if message == nil {
-                message = failed == 0 ? "All pages in the backup are already on this iPad."
+                message = failed == 0 ? "All documents in the backup are already on this iPad."
                     : "The app could not read \(failed) pages from the backup."
             }
             return
         }
         addRestored(restored)
         if message == nil {
-            message = "Restored pages: \(restored.count)." + (failed == 0 ? "" : " Not readable: \(failed).")
+            message = "Restored documents: \(restored.count), pages: \(count)." + (failed == 0 ? "" : " Not readable: \(failed).")
         }
     }
 }

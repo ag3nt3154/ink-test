@@ -23,7 +23,9 @@ from pathlib import Path
 
 from page_backup import Backup, BackupError, PageNotFound
 
-MAX_BODY = 14 * 1024 * 1024
+MAX_BODY = 40 * 1024 * 1024
+MAX_PDF = 1024 * 1024 * 1024
+CHUNK = 1024 * 1024
 AI_TIMEOUT = 170  # Shorter than the app's 180 seconds, so that the app gets our error text.
 CODE_FILE = Path.home() / ".ink-server" / "code.txt"
 BACKUP_SETTING = CODE_FILE.with_name("backup.txt")
@@ -42,6 +44,8 @@ write short typed notes that the app puts next to the handwriting.
 - Write one note for each question or problem. Keep each note short enough to fit in a margin.
 - Printed text in a box with a blue bar on its left side is a note that you wrote earlier. \
 Do not repeat it.
+- Other printed text can be a page of a textbook that the writer reads. The writer's own work \
+is the handwriting.
 - Use plain text with Unicode math symbols. Do not use Markdown or LaTeX.
 - If you cannot read something, say which part in a note. Do not guess."""
 
@@ -244,6 +248,8 @@ class Handler(BaseHTTPRequestHandler):
             length = -1
         if length < 0:
             return self.reply(400, {"error": "The request has no length."})
+        if self.path.startswith("/backup/pdf/"):
+            return self.receive_pdf(length)
         if length > MAX_BODY:
             return self.reply(413, {"error": "The picture is too large."})
         body = self.rfile.read(length)
@@ -283,23 +289,36 @@ class Handler(BaseHTTPRequestHandler):
         return self.path == "/backup" or self.path.startswith("/backup/")
 
     def answer_backup(self, body):
-        """/backup is the page order, /backup/<id> is one page. No body means read."""
+        """/backup is the order, /backup/<id> is one page, /backup/document/<id> is one document,
+        and /backup/pdf/<id> is its PDF file. No body means read."""
         backup = self.server.backup
         page_id = self.path.removeprefix("/backup").removeprefix("/")
+        kind, _, doc_id = page_id.partition("/")
         if backup is None:
             return self.reply(404, {"error": "The PC has no backup folder. Start the server with --backup."})
         try:
+            if body is None and kind == "pdf":
+                return self.send_pdf(backup.pdf_path(doc_id))
+            if body is None and kind == "document":
+                return self.reply(200, backup.load_document(doc_id))
             if body is None and page_id:
                 page, ink = backup.load_page(page_id)
                 return self.reply(200, {"page": page, "ink": base64.b64encode(ink).decode()})
             if body is None:
-                return self.reply(200, {"pages": backup.pages()})
+                return self.reply(200, {"pages": backup.pages(), "documents": backup.documents(),
+                                        "pdfs": backup.pdfs()})
             data = json.loads(body)
+            if kind == "document":
+                if data["id"] != doc_id:
+                    raise ValueError("wrong document")
+                backup.save_document(doc_id, data)
+                return self.reply(200, {"ok": True})
             if not page_id:
-                pages, deleted = data["pages"], data["deleted"]
-                if not isinstance(pages, list) or not isinstance(deleted, list):
+                lists = [data["pages"], data["deleted"],
+                         data.get("documents", []), data.get("deletedDocuments", [])]
+                if not all(isinstance(x, list) for x in lists):
                     raise ValueError("not lists")
-                return self.reply(200, {"pages": backup.set_order(pages, deleted)})
+                return self.reply(200, {"pages": backup.set_order(*lists)})
             page = data["page"]
             ink, pdf = (base64.b64decode(data[k], validate=True) for k in ("ink", "pdf"))
             if page["id"] != page_id or not pdf.startswith(b"%PDF"):
@@ -312,7 +331,46 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": str(e)})
         except BackupError as e:
             print(f"Backup failed: {e}")
-            self.reply(400 if "page id" in str(e) else 500, {"error": str(e)})
+            self.reply(400 if "not correct" in str(e) else 500, {"error": str(e)})
+
+    def receive_pdf(self, length):
+        """A textbook can be larger than the memory that we want to use, so it goes to the disk in parts."""
+        self.close_connection = True
+        if not self.authorized():
+            return
+        if length > MAX_PDF:
+            return self.reply(413, {"error": "The PDF is too large."})
+        backup = self.server.backup
+        if backup is None:
+            return self.reply(404, {"error": "The PC has no backup folder. Start the server with --backup."})
+
+        def chunks(left=length):
+            while left:
+                chunk = self.rfile.read(min(CHUNK, left))
+                if not chunk:
+                    raise ValueError("the upload stopped")
+                left -= len(chunk)
+                yield chunk
+        try:
+            backup.save_pdf(self.path.removeprefix("/backup/pdf/"), chunks())
+            self.reply(200, {"ok": True})
+        except ValueError:
+            self.reply(400, {"error": "The PDF did not arrive correctly."})
+        except PageNotFound as e:
+            self.reply(404, {"error": str(e)})
+        except BackupError as e:
+            print(f"Backup failed: {e}")
+            self.reply(400 if "not correct" in str(e) else 500, {"error": str(e)})
+
+    def send_pdf(self, path):
+        if not path.exists():
+            return self.reply(404, {"error": "This PDF is not in the backup."})
+        with open(path, "rb") as f:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile, CHUNK)
 
     def authorized(self):
         sent = self.headers.get("Authorization", "").encode("utf-8", "replace")

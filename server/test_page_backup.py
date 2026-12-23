@@ -1,6 +1,8 @@
 import base64
+import http.client
 import json
 import os
+import socket
 import threading
 from datetime import datetime, timedelta
 
@@ -14,6 +16,7 @@ A = "AAAAAAAA-0000-4000-8000-000000000001"
 B = "BBBBBBBB-0000-4000-8000-000000000002"
 C = "CCCCCCCC-0000-4000-8000-000000000003"
 PDF = b"%PDF-1.3 page"
+EMPTY = {"pages": [], "documents": [], "pdfs": []}
 
 
 @pytest.fixture
@@ -163,7 +166,7 @@ def upload(page_id, ink=b"ink"):
 
 
 def test_backup_and_restore_over_http(server):
-    assert call(server, "/backup") == (200, {"pages": []})
+    assert call(server, "/backup") == (200, EMPTY)
     assert call(server, f"/backup/{A}", upload(A))[0] == 200
     assert call(server, "/backup", {"pages": [A], "deleted": []}) == (200, {"pages": [A]})
     status, body = call(server, f"/backup/{A}")
@@ -174,7 +177,7 @@ def test_backup_and_restore_over_http(server):
 def test_backup_needs_the_code(server):
     assert call(server, f"/backup/{A}", upload(A), code="bad")[0] == 401
     assert call(server, "/backup", code="bad")[0] == 401
-    assert call(server, "/backup") == (200, {"pages": []})
+    assert call(server, "/backup") == (200, EMPTY)
 
 
 @pytest.mark.parametrize("path,body", [
@@ -184,7 +187,7 @@ def test_backup_needs_the_code(server):
 ])
 def test_bad_backup_requests_are_refused(server, path, body):
     assert call(server, path, body)[0] == 400
-    assert call(server, "/backup") == (200, {"pages": []})
+    assert call(server, "/backup") == (200, EMPTY)
 
 
 def test_unknown_page_is_404(server):
@@ -208,3 +211,143 @@ def test_the_backup_folder_is_remembered(tmp_path):
     assert srv.backup_folder(None, setting) is None
     assert srv.backup_folder("D:/x", setting) == srv.Path("D:/x")
     assert srv.backup_folder(None, setting) == srv.Path("D:/x")
+
+
+# Documents: notebooks and imported PDFs
+
+D = "DDDDDDDD-0000-4000-8000-000000000004"
+E = "EEEEEEEE-0000-4000-8000-000000000005"
+
+
+def document(doc_id, name, *pages, pdf=False):
+    return {"id": doc_id, "name": name, "isPDF": pdf, "pages": [{"id": p} for p in pages]}
+
+
+def tree(backup):
+    root = backup.root / "pdf"
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*.pdf")}
+
+
+def test_a_saved_document_comes_back(backup):
+    doc = document(D, "Physik ✓", A, B)
+    backup.save_document(D, doc)
+    assert backup.documents() == [D]
+    assert backup.load_document(D) == doc
+
+
+def test_readable_copies_are_in_a_folder_for_each_document(backup):
+    save(backup, A, b"a")
+    assert tree(backup) == {"Page 001.pdf": PDF + b"a"}
+    backup.save_document(D, document(D, "Maths", B, A))
+    backup.save_document(E, document(E, "Maths", C))
+    save(backup, C, b"c")
+    assert tree(backup) == {"Maths/Page 002.pdf": PDF + b"a", "Maths (2)/Page 001.pdf": PDF + b"c"}
+    backup.save_document(D, document(D, "Algebra", A))
+    assert tree(backup) == {"Algebra/Page 001.pdf": PDF + b"a", "Maths/Page 001.pdf": PDF + b"c"}
+
+
+def test_files_of_the_user_in_the_pdf_folder_stay(backup):
+    save(backup, A)
+    backup.save_document(D, document(D, "Maths", A))
+    (backup.root / "pdf" / "Maths" / "my own.txt").write_text("keep")
+    backup.save_document(D, document(D, "Algebra", A))
+    assert (backup.root / "pdf" / "Maths" / "my own.txt").read_text() == "keep"
+
+
+@pytest.mark.parametrize("name", ["../../evil", "..", "C:\\evil", "a/b", "CON", "nul.txt", "", " . ", "x" * 500, "a\nb?*"])
+def test_a_document_name_cannot_leave_the_pdf_folder(backup, name):
+    save(backup, A)
+    backup.save_document(D, document(D, name, A))
+    path, = tree(backup)
+    assert path.count("/") == 1 and path.endswith("/Page 001.pdf")
+    assert [p.name for p in backup.root.parent.iterdir()] == ["ink"]
+
+
+def test_a_new_install_does_not_remove_old_documents(backup):
+    backup.save_document(D, document(D, "Old", A))
+    backup.save_document(E, document(E, "New", B))
+    backup.set_order([], [], [E], [])
+    assert backup.documents() == [E, D]
+
+
+def test_a_deleted_document_leaves_the_list_but_its_files_stay(backup):
+    save(backup, A)
+    backup.save_document(D, document(D, "Maths", A))
+    backup.set_order([], [A], [], [D])
+    assert backup.documents() == [] and tree(backup) == {}
+    assert backup.load_document(D)["name"] == "Maths" and backup.load_page(A)[1] == b"ink"
+
+
+def test_an_old_app_that_sends_no_documents_changes_none(backup):
+    save(backup, A)
+    backup.save_document(D, document(D, "Maths", A))
+    backup.set_order([A], [])
+    assert backup.documents() == [D]
+
+
+@pytest.mark.parametrize("bad", ["../../evil", "", D + "/..", 5, None])
+def test_only_document_ids_can_become_file_names(backup, bad):
+    for action in (lambda: backup.save_document(bad, document(bad, "x")), lambda: backup.load_document(bad),
+                   lambda: backup.pdf_path(bad), lambda: backup.set_order([], [], [bad], [])):
+        with pytest.raises(BackupError):
+            action()
+
+
+def test_a_document_with_a_bad_page_list_is_refused(backup):
+    for pages in ("x", [5], [{"id": "../evil"}], [{}]):
+        with pytest.raises(BackupError):
+            backup.save_document(D, {"id": D, "name": "x", "pages": pages})
+    assert backup.documents() == []
+
+
+def raw(server, path, data=None, length=None, code="good-code"):
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+    headers = {"Authorization": f"Bearer {code}"}
+    if data is not None:
+        headers["Content-Length"] = str(len(data) if length is None else length)
+    connection.request("GET" if data is None else "POST", path, data, headers)
+    if length is not None:
+        connection.sock.shutdown(socket.SHUT_WR)
+    response = connection.getresponse()
+    result = response.status, response.read()
+    connection.close()
+    return result
+
+
+def test_documents_and_pdf_files_over_http(server):
+    doc, book = document(D, "Book", A, pdf=True), PDF * 200_000
+    assert call(server, f"/backup/document/{D}", doc)[0] == 200
+    assert raw(server, f"/backup/pdf/{D}", book)[0] == 200
+    assert call(server, "/backup") == (200, {"pages": [], "documents": [D], "pdfs": [D]})
+    assert call(server, f"/backup/document/{D}") == (200, doc)
+    assert raw(server, f"/backup/pdf/{D}") == (200, book)
+    order = {"pages": [], "deleted": [], "documents": [], "deletedDocuments": [D]}
+    assert call(server, "/backup", order)[0] == 200
+    assert call(server, "/backup") == (200, EMPTY)
+
+
+def test_a_broken_pdf_upload_keeps_the_old_file(server):
+    call(server, f"/backup/document/{D}", document(D, "Book", pdf=True))
+    raw(server, f"/backup/pdf/{D}", PDF)
+    assert raw(server, f"/backup/pdf/{D}", PDF * 10, length=99999)[0] == 400
+    assert raw(server, f"/backup/pdf/{D}", b"no pdf")[0] == 400
+    assert raw(server, f"/backup/pdf/{D}") == (200, PDF)
+    folder = server.backup.root / "documents" / D
+    assert sorted(p.name for p in folder.iterdir()) == ["document.json", "source.pdf"]
+
+
+def test_pdf_requests_need_the_code_and_a_known_document(server):
+    assert raw(server, f"/backup/pdf/{D}", PDF)[0] == 404
+    assert raw(server, f"/backup/pdf/{D}")[0] == 404
+    assert call(server, f"/backup/document/{D}")[0] == 404
+    assert raw(server, f"/backup/pdf/{D}", PDF, code="bad")[0] == 401
+    assert raw(server, f"/backup/pdf/{D}", code="bad")[0] == 401
+    assert raw(server, "/backup/pdf/..%2f..", PDF)[0] == 400
+    assert call(server, f"/backup/document/{D}", document(E, "Other"))[0] == 400
+    assert call(server, f"/backup/document/{D}", [])[0] == 400
+
+
+def test_a_pdf_that_is_too_large_is_refused(server, monkeypatch):
+    call(server, f"/backup/document/{D}", document(D, "Book", pdf=True))
+    monkeypatch.setattr(srv, "MAX_PDF", 5)
+    assert raw(server, f"/backup/pdf/{D}", PDF)[0] == 413

@@ -1,9 +1,18 @@
+import PDFKit
 import PencilKit
+
+/// All that is on one page.
+struct PageContent {
+    let ink: PKDrawing
+    let notes: [AINote]
+    /// The page of the imported PDF below the ink.
+    let sheet: PDFSheet?
+}
 
 @MainActor
 enum PageRenderer {
     /// A picture of one area of a page, with one page point equal to `scale` pixels.
-    static func png(drawing: PKDrawing, notes: [AINote], area: CGRect, scale: Double) -> Data {
+    static func png(_ page: PageContent, area: CGRect, scale: Double) -> Data {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
@@ -12,42 +21,45 @@ enum PageRenderer {
             // No lines here: they make handwriting harder for Claude to read.
             UIColor.white.setFill()
             UIRectFill(area)
-            draw(drawing, notes, area: area, scale: scale)
+            page.sheet?.draw(in: context.cgContext)
+            draw(page, area: area, scale: scale)
         }
     }
 
-    static func pdf(pages: [(drawing: PKDrawing, notes: [AINote])], to url: URL) throws {
-        try UIGraphicsPDFRenderer(bounds: PageGeometry.rect).writePDF(to: url) { context in
-            for page in pages {
-                context.beginPage()
-                drawPaper()
-                draw(page.drawing, page.notes, area: PageGeometry.rect, scale: 3)
-            }
-        }
-    }
-
-    static func pdf(drawing: PKDrawing, notes: [AINote]) -> Data {
+    static func pdf(_ page: PageContent, scale: Double = 2) -> Data {
         UIGraphicsPDFRenderer(bounds: PageGeometry.rect).pdfData { context in
             context.beginPage()
-            drawPaper()
-            draw(drawing, notes, area: PageGeometry.rect, scale: 2)
+            UIColor.white.setFill()
+            UIRectFill(PageGeometry.rect)
+            PaperView.lineColor.setFill()
+            for y in RuledPaper.lines(below: page.sheet?.rect) {
+                UIRectFill(CGRect(x: 0, y: y, width: PageGeometry.size.width, height: 1))
+            }
+            page.sheet?.draw(in: context.cgContext)
+            draw(page, area: PageGeometry.rect, scale: scale)
         }
     }
 
-    private static func drawPaper() {
-        UIColor.white.setFill()
-        UIRectFill(PageGeometry.rect)
-        PaperView.lineColor.setFill()
-        for y in RuledPaper.lines {
-            UIRectFill(CGRect(x: 0, y: y, width: PageGeometry.size.width, height: 1))
+    /// Puts pages together. `content` returns nil for a PDF page that the user did not change:
+    /// such a page is copied from the source, so that a long textbook is fast and keeps its text.
+    static func write(_ document: Document, source: PDFDocument?, to url: URL, content: (Page) -> PageContent?) -> Bool {
+        let result = PDFDocument()
+        for page in document.pages {
+            if let content = content(page) {
+                let new = PDFDocument(data: pdf(content, scale: 3))?.page(at: 0)
+                if let new { result.insert(new, at: result.pageCount) }
+            } else if let old = page.pdfPage.flatMap({ source?.page(at: $0) })?.copy() as? PDFPage {
+                result.insert(old, at: result.pageCount)
+            }
         }
+        return result.pageCount == document.pages.count && result.write(to: url)
     }
 
-    private static func draw(_ drawing: PKDrawing, _ notes: [AINote], area: CGRect, scale: Double) {
+    private static func draw(_ page: PageContent, area: CGRect, scale: Double) {
         // In dark mode PencilKit changes black ink to white, which is not visible on white paper.
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
-            drawing.image(from: area, scale: scale).draw(in: area)
-            for note in notes { NoteStyle.draw(note.text, in: note.frame) }
+            if !page.ink.strokes.isEmpty { page.ink.image(from: area, scale: scale).draw(in: area) }
+            for note in page.notes { NoteStyle.draw(note.text, in: note.frame) }
         }
     }
 }

@@ -1,22 +1,26 @@
 """Keeps a copy of the iPad pages in a folder on the PC.
 
-notebook.json               page order, and the pages that the user deleted on the iPad
+notebook.json               lists of pages and documents, also of those that the user deleted
 pages/<id>/                 page.json (notes), ink.pkdrawing, page.pdf
 pages/<id>/versions/<time>/ older copies
-pdf/Page 001.pdf            readable copies in page order
+documents/<id>/             document.json (name, page order), source.pdf of an imported PDF
+pdf/<name>/Page 001.pdf     readable copies
 
-The files of a deleted page stay on the PC.
+The files of a deleted page or document stay on the PC.
 """
 import json
 import os
 import re
 import shutil
 import threading
+import uuid
 from datetime import datetime, timedelta
 from functools import wraps
 
 PAGE_ID = re.compile(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}")
-PDF_NAME = re.compile(r"Page (\d{3,})\.pdf")
+PDF_NAME = re.compile(r"Page \d{3,}\.pdf")
+NOT_IN_NAMES = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)  # Not permitted by Windows.
 STAMP = "%Y-%m-%d %H-%M-%S"
 FILES = ("page.json", "ink.pkdrawing", "page.pdf")
 VERSION_GAP = timedelta(minutes=10)
@@ -51,6 +55,26 @@ def write(path, data):
     os.replace(temp, path)
 
 
+def folder_name(name, used):
+    """A document name comes from the network. The result is one safe and new folder name."""
+    name = NOT_IN_NAMES.sub("_", name)[:80].strip(" .") or "Document"
+    if RESERVED.fullmatch(name):
+        name = "_" + name
+    result, number = name, 2
+    while result.lower() in used:
+        result, number = f"{name} ({number})", number + 1
+    used.add(result.lower())
+    return result
+
+
+def merge(new, old, deleted_now, deleted_before):
+    """The new order. Items that the iPad does not know stay at the end: it can be a new install."""
+    known = old + deleted_before
+    order = [i for i in dict.fromkeys(new) if i in known]
+    gone = [i for i in dict.fromkeys(deleted_before + deleted_now) if i in known and i not in order]
+    return order + [i for i in old if i not in order and i not in gone], gone
+
+
 class Backup:
     def __init__(self, root, clock=datetime.now):
         self.root, self.clock, self.lock = root, clock, threading.RLock()
@@ -81,42 +105,105 @@ class Backup:
             index["pages"].append(page_id)
             index["deleted"] = [p for p in index["deleted"] if p != page_id]
             self._write_index(index)
-        self._copy_pdf(index["pages"].index(page_id) + 1, page_id)
+        for path, owner in self._pdf_paths(index).items():
+            if owner == page_id:
+                self._copy_pdf(path, page_id)
 
     @guarded
-    def set_order(self, pages, deleted):
-        """Pages that the iPad does not know stay at the end: it can be a new install."""
+    def set_order(self, pages, deleted, documents=(), deleted_documents=()):
+        documents, deleted_documents = list(documents), list(deleted_documents)
         for page_id in pages + deleted:
             self._folder(page_id)
+        for doc_id in documents + deleted_documents:
+            self._folder(doc_id, "documents")
         old = self._index()
-        known = old["pages"] + old["deleted"]
-        order = [p for p in dict.fromkeys(pages) if p in known]
-        gone = [p for p in dict.fromkeys(old["deleted"] + deleted) if p in known and p not in order]
-        order += [p for p in old["pages"] if p not in order and p not in gone]
-        if order != old["pages"] or gone != old["deleted"]:
-            self._write_index({"pages": order, "deleted": gone})
-            for number, page_id in enumerate(order, 1):
-                self._copy_pdf(number, page_id)
-            self._remove_extra_pdfs(len(order))
-        return order
+        new = {}
+        new["pages"], new["deleted"] = merge(pages, old["pages"], deleted, old["deleted"])
+        new["documents"], new["deletedDocuments"] = merge(
+            documents, old["documents"], deleted_documents, old["deletedDocuments"])
+        if new != old:
+            self._write_index(new)
+            self._sync_pdfs(new)
+        return new["pages"]
 
-    def _folder(self, page_id):
+    # Documents
+
+    @guarded
+    def documents(self):
+        return self._index()["documents"]
+
+    @guarded
+    def pdfs(self):
+        return [d for d in self._index()["documents"] if self.pdf_path(d).exists()]
+
+    @guarded
+    def load_document(self, doc_id):
+        path = self._folder(doc_id, "documents") / "document.json"
+        if not path.exists():
+            raise PageNotFound("This document is not in the backup.")
+        return json.loads(path.read_text("utf-8"))
+
+    @guarded
+    def save_document(self, doc_id, document):
+        folder = self._folder(doc_id, "documents")
+        if not isinstance(document.get("name"), str) or not isinstance(document.get("pages"), list):
+            raise BackupError("The document is not correct.")
+        for page in document["pages"]:
+            self._folder(page.get("id") if isinstance(page, dict) else None)
+        self.root.mkdir(exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        write(folder / "document.json", json.dumps(document, ensure_ascii=False, indent=1).encode())
+        index = self._index()
+        if doc_id not in index["documents"]:
+            index["documents"].append(doc_id)
+            index["deletedDocuments"] = [d for d in index["deletedDocuments"] if d != doc_id]
+            self._write_index(index)
+        self._sync_pdfs(index)
+
+    def pdf_path(self, doc_id):
+        return self._folder(doc_id, "documents") / "source.pdf"
+
+    def save_pdf(self, doc_id, chunks):
+        """Gets a large file in parts. The lock is not used, so that Ask and other pages do not wait."""
+        path = self.pdf_path(doc_id)
+        if not (path.parent / "document.json").exists():
+            raise PageNotFound("This document is not in the backup.")
+        temp = path.with_name(f"{uuid.uuid4()}.tmp")
+        try:
+            with open(temp, "wb") as f:
+                for chunk in chunks:
+                    f.write(chunk)
+            with open(temp, "rb") as f:
+                if b"%PDF" not in f.read(1024):
+                    raise ValueError("not a PDF")
+            os.replace(temp, path)
+        except OSError as e:
+            raise BackupError(f"The PC cannot use the backup folder: {e}") from None
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def _folder(self, page_id, kind="pages"):
         # The id comes from the network and becomes a folder name.
         if not isinstance(page_id, str) or not PAGE_ID.fullmatch(page_id):
             raise BackupError("The page id is not correct.")
-        return self.root / "pages" / page_id
+        return self.root / kind / page_id
 
     def _index(self):
         path = self.root / "notebook.json"
         if path.exists():
             try:
                 data = json.loads(path.read_text("utf-8"))
-                return {"pages": list(data["pages"]), "deleted": list(data["deleted"])}
+                return {"pages": list(data["pages"]), "deleted": list(data["deleted"]),
+                        "documents": list(data.get("documents", [])),
+                        "deletedDocuments": list(data.get("deletedDocuments", []))}
             except (ValueError, KeyError, TypeError):
                 path.rename(path.with_name(f"notebook.json.bad-{self.clock():%Y%m%d-%H%M%S}"))
-        folder = self.root / "pages"
-        found = [p.name for p in folder.iterdir() if (p / "page.json").exists()] if folder.exists() else []
-        return {"pages": sorted(found), "deleted": []}
+        return {"pages": self._find("pages", "page.json"), "deleted": [],
+                "documents": self._find("documents", "document.json"), "deletedDocuments": []}
+
+    def _find(self, kind, file):
+        folder = self.root / kind
+        return sorted(p.name for p in folder.iterdir() if (p / file).exists()) if folder.exists() else []
 
     def _write_index(self, index):
         write(self.root / "notebook.json", json.dumps(index, indent=1).encode())
@@ -144,19 +231,43 @@ class Backup:
 
     # The readable copies are not the backup. If a PDF is open on the PC, the backup must still work.
 
-    def _copy_pdf(self, number, page_id):
-        try:
-            (self.root / "pdf").mkdir(exist_ok=True)
-            data = (self._folder(page_id) / "page.pdf").read_bytes()
-            write(self.root / "pdf" / f"Page {number:03}.pdf", data)
-        except OSError as e:
-            print(f"PDF copy of page {number} failed: {e}")
+    def _pdf_paths(self, index):
+        """The readable copy of each page, as {path in the pdf folder: page id}."""
+        left = dict.fromkeys(index["pages"])
+        paths, used = {}, set()
+        for doc_id in index["documents"]:
+            try:
+                document = json.loads((self._folder(doc_id, "documents") / "document.json").read_text("utf-8"))
+                ids = [page["id"] for page in document["pages"]]
+                name = folder_name(document["name"], used)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # The pages then get a copy with no document name.
+            for number, page_id in enumerate(ids, 1):
+                if page_id in left:
+                    del left[page_id]
+                    paths[f"{name}/Page {number:03}.pdf"] = page_id
+        paths |= {f"Page {number:03}.pdf": page_id for number, page_id in enumerate(left, 1)}
+        return paths
 
-    def _remove_extra_pdfs(self, count):
-        for path in (self.root / "pdf").iterdir():
-            match = PDF_NAME.fullmatch(path.name)
-            if match and int(match[1]) > count:
+    def _copy_pdf(self, path, page_id):
+        try:
+            data = (self._folder(page_id) / "page.pdf").read_bytes()
+            target = self.root / "pdf" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            write(target, data)
+        except OSError as e:
+            print(f"PDF copy {path} failed: {e}")
+
+    def _sync_pdfs(self, index):
+        paths, root = self._pdf_paths(index), self.root / "pdf"
+        for path, page_id in paths.items():
+            self._copy_pdf(path, page_id)
+        # Remove only files that this program made.
+        for file in [*root.glob("*.pdf"), *root.glob("*/*.pdf")]:
+            if PDF_NAME.fullmatch(file.name) and file.relative_to(root).as_posix() not in paths:
                 try:
-                    path.unlink()
+                    file.unlink()
+                    if file.parent != root and not any(file.parent.iterdir()):
+                        file.parent.rmdir()
                 except OSError as e:
-                    print(f"{path.name} was not removed: {e}")
+                    print(f"{file.name} was not removed: {e}")

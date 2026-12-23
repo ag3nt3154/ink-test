@@ -1,7 +1,7 @@
 import PencilKit
 import SwiftUI
 
-/// White paper with lines. It is below the ink and is not part of the drawing.
+/// White paper with lines or a PDF page. It is below the ink and is not part of the drawing.
 final class PaperView: UIView {
     static let lineColor = UIColor(red: 0.78, green: 0.85, blue: 0.93, alpha: 1)
 
@@ -9,12 +9,22 @@ final class PaperView: UIView {
         super.init(frame: frame)
         backgroundColor = .white
         isUserInteractionEnabled = false
+        show(nil)
+    }
+
+    func show(_ sheet: PDFSheet?) {
+        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
         // One plain layer for each line stays sharp at each zoom and needs almost no memory.
-        for y in RuledPaper.lines {
+        for y in RuledPaper.lines(below: sheet?.rect) {
             let line = CALayer()
-            line.frame = CGRect(x: 0, y: y, width: frame.width, height: 1)
+            line.frame = CGRect(x: 0, y: y, width: PageGeometry.size.width, height: 1)
             line.backgroundColor = Self.lineColor.cgColor
             layer.addSublayer(line)
+        }
+        if let sheet {
+            let tiles = PDFTiles(sheet: sheet)
+            layer.addSublayer(tiles)
+            tiles.setNeedsDisplay()
         }
     }
 
@@ -24,7 +34,7 @@ final class PaperView: UIView {
 /// One page of paper: the lines, the ink, the AI notes above it, and the area picker above all.
 final class InkCanvasView: PKCanvasView {
     let notesLayer = NotesLayer(frame: PageGeometry.rect)
-    private let paper = PaperView(frame: PageGeometry.rect)
+    let paper = PaperView(frame: PageGeometry.rect)
     private let areaPicker = AreaPicker(frame: PageGeometry.rect)
     private let toolPicker = PKToolPicker()
     private var fittedWidth: CGFloat = 0
