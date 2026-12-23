@@ -351,3 +351,14 @@ def test_a_pdf_that_is_too_large_is_refused(server, monkeypatch):
     call(server, f"/backup/document/{D}", document(D, "Book", pdf=True))
     monkeypatch.setattr(srv, "MAX_PDF", 5)
     assert raw(server, f"/backup/pdf/{D}", PDF)[0] == 413
+
+
+def test_the_list_file_is_written_with_the_first_item(backup):
+    save(backup, A)
+    assert json.loads((backup.root / "notebook.json").read_text())["pages"] == [A]
+    (backup.root / "notebook.json").unlink()
+    backup.save_document(D, document(D, "Maths", A))
+    assert json.loads((backup.root / "notebook.json").read_text())["documents"] == [D]
+    (backup.root / "notebook.json").unlink()
+    backup.set_order([A], [], [D], [])
+    assert json.loads((backup.root / "notebook.json").read_text())["pages"] == [A]

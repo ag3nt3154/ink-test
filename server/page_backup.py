@@ -101,10 +101,7 @@ class Backup:
         for name, data in zip(FILES, new):
             write(folder / name, data)
         index = self._index()
-        if page_id not in index["pages"]:
-            index["pages"].append(page_id)
-            index["deleted"] = [p for p in index["deleted"] if p != page_id]
-            self._write_index(index)
+        self._add(index, page_id, "pages", "deleted")
         for path, owner in self._pdf_paths(index).items():
             if owner == page_id:
                 self._copy_pdf(path, page_id)
@@ -121,7 +118,7 @@ class Backup:
         new["pages"], new["deleted"] = merge(pages, old["pages"], deleted, old["deleted"])
         new["documents"], new["deletedDocuments"] = merge(
             documents, old["documents"], deleted_documents, old["deletedDocuments"])
-        if new != old:
+        if new != old or not self._has_index():
             self._write_index(new)
             self._sync_pdfs(new)
         return new["pages"]
@@ -154,10 +151,7 @@ class Backup:
         folder.mkdir(parents=True, exist_ok=True)
         write(folder / "document.json", json.dumps(document, ensure_ascii=False, indent=1).encode())
         index = self._index()
-        if doc_id not in index["documents"]:
-            index["documents"].append(doc_id)
-            index["deletedDocuments"] = [d for d in index["deletedDocuments"] if d != doc_id]
-            self._write_index(index)
+        self._add(index, doc_id, "documents", "deletedDocuments")
         self._sync_pdfs(index)
 
     def pdf_path(self, doc_id):
@@ -204,6 +198,18 @@ class Backup:
     def _find(self, kind, file):
         folder = self.root / kind
         return sorted(p.name for p in folder.iterdir() if (p / file).exists()) if folder.exists() else []
+
+    def _has_index(self):
+        # Without the file, _index() makes the list from the folders, so the list alone does not show it.
+        return (self.root / "notebook.json").exists()
+
+    def _add(self, index, item, kind, deleted):
+        if item in index[kind] and self._has_index():
+            return
+        if item not in index[kind]:
+            index[kind].append(item)
+        index[deleted] = [i for i in index[deleted] if i != item]
+        self._write_index(index)
 
     def _write_index(self, index):
         write(self.root / "notebook.json", json.dumps(index, indent=1).encode())
