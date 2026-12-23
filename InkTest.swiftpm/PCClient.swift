@@ -43,6 +43,9 @@ struct PCClient {
         var area: [Double]?
         /// Places of new ink in `image`. Nil if the page had no answer before.
         var newInk: [[Double]]?
+        /// The PDF page of a notebook window, and the part of it that the window is about.
+        var book: Data?
+        var bookArea: [Double]?
         /// Printed text that the user selected in `image`.
         var text: String?
         var model: String?

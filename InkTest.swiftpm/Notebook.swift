@@ -5,7 +5,7 @@ import PencilKit
 @MainActor
 final class Notebook: NSObject, ObservableObject {
     let view = PagesView()
-    @Published private(set) var library = Library()
+    @Published var library = Library()
     @Published private(set) var importing = false
     @Published private(set) var asking = false
     @Published private(set) var picking = false
@@ -28,9 +28,17 @@ final class Notebook: NSObject, ObservableObject {
         }
     }
 
+    /// The view of each open notebook window, by the id of its document.
+    private(set) var windowViews: [UUID: PagesView] = [:]
+    /// The last one is in front of the others.
+    @Published private var windowOrder: [UUID] = []
+    /// The view that the user wrote in last. Undo and Paste work there.
+    private weak var activeView: PagesView?
+    private var views: [PagesView] { [view] + windowViews.values }
+
     @Published var pencil = Notebook.savedPencil() {
         didSet {
-            view.tool = pencil.tool
+            views.forEach { $0.tool = pencil.tool }
             view.selectsText = pencil.mode == .selectText
             UserDefaults.standard.set(pencil.color.rawValue, forKey: "pencil-color")
             cancelPicking()
@@ -58,12 +66,12 @@ final class Notebook: NSObject, ObservableObject {
             .flatMap { try? JSONDecoder().decode(BackupQueue.self, from: $0) } ?? BackupQueue()
     }
 
-    private func pageChanged(_ id: UUID) {
+    func pageChanged(_ id: UUID) {
         backupQueue.pageChanged(id)
         backupSoon()
     }
 
-    private func documentChanged(_ id: UUID) {
+    func documentChanged(_ id: UUID) {
         documentQueue.pageChanged(id)
         backupSoon()
     }
@@ -80,25 +88,41 @@ final class Notebook: NSObject, ObservableObject {
     override init() {
         super.init()
         loadLibrary()
-        connectView()
+        connect(view)
         showDocument()
         #if targetEnvironment(simulator)
         runTestArguments()
         #endif
     }
 
-    private func connectView() {
+    private func connect(_ view: PagesView) {
         view.tool = pencil.tool
         view.load = { [weak self] in self?.content(ofPage: $0) }
         view.onInkChange = { [weak self] in self?.inkChanged($0) }
         view.onLeave = { [weak self] in self?.save($0) ?? true }
         view.onCurrent = { [weak self] in self?.pageIsCurrent($0) }
+        view.onActive = { [weak self, weak view] in
+            self?.activeView = view
+            self?.undoChanged()
+        }
         view.onSettled = { [weak self] in self?.saveLibrary() }
         view.onMoveNote = { [weak self] id, point in
-            self?.changeNote(id) { $0.x = point.x; $0.y = point.y }
+            self?.moveNote(id, to: point)
         }
-        view.onTapNote = { [weak self] id in
-            self?.editing = self?.library.page(ofNote: id)?.notes.first { $0.id == id }
+        view.onTapNote = { [weak self] in self?.editNote($0) }
+        view.onTapDot = { [weak self] in self?.toggleWindow($0) }
+        view.onOpenPrint = { [weak self] in self?.changeAnswer($0) { $0.closed = false } }
+        view.printActions = { [weak self] id in
+            func action(_ title: String, _ icon: String, _ look: UIMenuElement.Attributes = [], _ run: @escaping () -> Void) -> UIAction {
+                UIAction(title: title, image: UIImage(systemName: icon), attributes: look) { _ in run() }
+            }
+            return [
+                action("Close", "circle.fill") { self?.changeAnswer(id) { $0.closed = true } },
+                action("Highlight", "highlighter") { self?.changeAnswer(id) { $0.highlighted.toggle() } },
+                action("Copy", "doc.on.doc") { UIPasteboard.general.string = self?.note(id)?.fullText },
+                action("Edit", "pencil") { self?.editNote(id) },
+                action("Delete", "trash", .destructive) { self?.deleteNote(id) }
+            ]
         }
         view.onUndoCleared = { [weak self] in self?.undoChanged() }
         view.onPencilTap = { [weak self] in
@@ -110,7 +134,8 @@ final class Notebook: NSObject, ObservableObject {
                 .init(title: "Copy", icon: "doc.on.doc") { UIPasteboard.general.string = $0.string },
                 .init(title: "Explain", icon: "lightbulb") {
                     self?.ask(.explain, on: page, area: $0.bounds, text: $0.string)
-                }
+                },
+                .init(title: "Notebook", icon: "square.and.pencil") { self?.addWindow(on: page, area: $0.bounds) }
             ]
         }
         view.onNoText = { [weak self] in
@@ -133,8 +158,10 @@ final class Notebook: NSObject, ObservableObject {
 
     // MARK: Undo
 
-    func undo() { view.undoManager?.undo() }
-    func redo() { view.undoManager?.redo() }
+    private var activeUndo: UndoManager? { (activeView ?? view).undoManager }
+
+    func undo() { activeUndo?.undo() }
+    func redo() { activeUndo?.redo() }
 
     @objc private func undoChanged() {
         // The undo manager is not ready with its own work at this moment.
@@ -142,7 +169,7 @@ final class Notebook: NSObject, ObservableObject {
     }
 
     private func updateUndo() {
-        let (undo, redo) = (view.undoManager?.canUndo == true, view.undoManager?.canRedo == true)
+        let (undo, redo) = (activeUndo?.canUndo == true, activeUndo?.canRedo == true)
         if canUndo != undo { canUndo = undo }
         if canRedo != redo { canRedo = redo }
     }
@@ -153,14 +180,17 @@ final class Notebook: NSObject, ObservableObject {
     var index: Int { library.document.index }
 
     private func content(of page: Page) -> PageContent {
-        PageContent(ink: ink(of: page.id), notes: page.notes, sheet: sheet(for: page))
+        PageContent(
+            ink: ink(of: page.id), notes: page.notes, sheet: sheet(for: page), size: page.size, dots: dots(on: page)
+        )
     }
 
     /// The ink on the screen can be newer than the file.
-    private func ink(of id: UUID) -> PKDrawing { view.ink(of: id) ?? loadInk(id) }
+    func ink(of id: UUID) -> PKDrawing { screenInk(of: id) ?? loadInk(id) }
+    private func screenInk(of id: UUID) -> PKDrawing? { views.lazy.compactMap { $0.ink(of: id) }.first }
 
     private func setInk(_ ink: PKDrawing, of id: UUID) {
-        if view.setInk(ink, of: id) {
+        if views.contains(where: { $0.setInk(ink, of: id) }) {
             inkChanged(id)
         } else {
             write(ink.dataRepresentation(), to: inkURL(id))
@@ -193,8 +223,10 @@ final class Notebook: NSObject, ObservableObject {
 
     /// The user scrolled to a page or wrote on it.
     private func pageIsCurrent(_ id: UUID) {
-        guard id != pages[index].id, let i = pages.firstIndex(where: { $0.id == id }) else { return }
-        library.document.index = i
+        guard id != pages[index].id, let document = library.document(ofPage: id),
+              let i = document.pages.firstIndex(where: { $0.id == id }) else { return }
+        if document.window != nil, windowOrder.last != document.id { bringToFront(document.id) }
+        if document.index != i { library.change(document.id) { $0.index = i } }
     }
 
     private func leaveDocument() {
@@ -205,7 +237,9 @@ final class Notebook: NSObject, ObservableObject {
     private func showDocument() {
         // A notebook has no printed text.
         if !library.document.isPDF, pencil.mode == .selectText { pencil.mode = .write }
-        view.show(pages.map(\.id), index: index)
+        view.show(pages.map(\.id), index: index, size: pages[0].size)
+        activeView = view
+        showWindows()
         updateUndo()
         if library.document.isPDF, pdf(of: library.current) == nil {
             message = "The app cannot read the PDF file of this document."
@@ -213,7 +247,7 @@ final class Notebook: NSObject, ObservableObject {
     }
 
     func addPage() {
-        let page = Page()
+        let page = Page(small: pages[index].small)
         library.document.pages.insert(page, at: index + 1)
         documentChanged(library.current)
         pageChanged(page.id)
@@ -269,7 +303,7 @@ final class Notebook: NSObject, ObservableObject {
     }
 
     func addNotebook() {
-        let count = library.documents.filter { !$0.isPDF }.count
+        let count = library.listed.filter { !$0.isPDF }.count
         add(Document(name: "Notebook \(count + 1)"))
     }
 
@@ -286,17 +320,20 @@ final class Notebook: NSObject, ObservableObject {
     }
 
     func deleteDocument(_ id: UUID) {
-        guard let document = library.documents.first(where: { $0.id == id }) else { return }
+        guard let document = library[document: id] else { return }
         let isOpen = id == library.current
-        if isOpen { cancelPicking() }
-        let written = pagesWithContent(document)
-        unsaved.subtract(document.pages.map(\.id))
+        cancelPicking()
+        // The notebook windows of a PDF go with it.
+        let gone = [document] + library.windows(of: document)
+        let written = gone.flatMap(pagesWithContent)
+        unsaved.subtract(gone.flatMap(\.pages).map(\.id))
         library.delete(id)
-        if isOpen { showDocument() }
+        if isOpen { showDocument() } else { showWindows() }
+        if let page = document.window?.page { showDots(on: page) }
         openPDFs[id] = nil
         forget(written)
         try? FileManager.default.removeItem(at: pdfURL(id))
-        documentQueue.pageDeleted(id)
+        for document in gone { documentQueue.pageDeleted(document.id) }
         saveLibrary()
     }
 
@@ -325,40 +362,187 @@ final class Notebook: NSObject, ObservableObject {
         let blank = library.documents.count == 1 && !only.isPDF && pages.count == 1
             && pages[0].notes.isEmpty && ink(of: pages[0].id).strokes.isEmpty
         for document in restored { library.add(document) }
-        if blank, let first = restored.first {
+        if blank, let first = restored.first(where: { $0.window == nil }) {
             openDocument(first.id)
             deleteDocument(only.id)
         }
+        showWindows()
+        for id in view.livePages { showDots(on: id) }
         saveLibrary()
         backupSoon()
     }
 
+    // MARK: Notebook windows
+
+    /// The windows on the screen. The last one is in front.
+    var openWindows: [Document] {
+        let order = Dictionary(uniqueKeysWithValues: windowOrder.enumerated().map { ($1, $0) })
+        return library.windows(of: library.document).filter { $0.window?.open == true && windowViews[$0.id] != nil }
+            .sorted { order[$0.id, default: -1] < order[$1.id, default: -1] }
+    }
+
+    /// Makes the views of the open windows, and removes the others.
+    private func showWindows() {
+        let open = library.windows(of: library.document).filter { $0.window?.open == true }
+        for (id, old) in windowViews where !open.contains(where: { $0.id == id }) {
+            old.close() // Saves the ink, so the view must still be in the list.
+            windowViews[id] = nil
+            if activeView === old || activeView == nil { activeView = view }
+        }
+        for document in open where windowViews[document.id] == nil {
+            let new = PagesView(isWindow: true)
+            connect(new)
+            windowViews[document.id] = new
+            new.show(document.pages.map(\.id), index: document.index, size: document.pages[0].size)
+        }
+        windowOrder = windowOrder.filter { windowViews[$0] != nil }
+        updateUndo()
+    }
+
+    func bringToFront(_ id: UUID) {
+        windowOrder.removeAll { $0 == id }
+        windowOrder.append(id)
+    }
+
+    func toggleWindow(_ id: UUID) {
+        cancelPicking()
+        library.change(id) { $0.window?.open.toggle() }
+        showWindows()
+        bringToFront(id)
+        if let page = library[document: id]?.window?.page { showDots(on: page) }
+        saveLibrary()
+    }
+
+    func moveWindow(_ id: UUID, to frame: CGRect) {
+        library.change(id) { $0.window?.frame = frame }
+        saveLibrary()
+    }
+
+    func addPage(toWindow id: UUID) {
+        guard let document = library[document: id] else { return }
+        cancelPicking()
+        let page = Page(small: document.pages[document.index].small)
+        library.change(id) {
+            $0.pages.insert(page, at: $0.index + 1)
+            $0.index += 1
+        }
+        documentChanged(id)
+        pageChanged(page.id)
+        saveLibrary()
+        windowViews[id]?.update(library[document: id]?.pages.map(\.id) ?? [])
+        windowViews[id]?.scroll(to: document.index + 1)
+    }
+
+    /// Opens a new notebook window for a part of a PDF page, with answers or empty.
+    func addWindow(on id: UUID, area: CGRect, answers: [(title: String?, text: String)] = []) {
+        guard let book = library.document(ofPage: id), let number = book.pages.firstIndex(where: { $0.id == id }) else { return }
+        let title = answers.first?.title ?? "Notes"
+        let document = Document(
+            name: "\(book.name), page \(number + 1), \(title)", pages: [Page(small: true)],
+            window: WindowPlace(page: id, area: area, frame: book.id == library.current ? firstFrame(on: id, area: area) : nil)
+        )
+        library.add(document)
+        documentChanged(document.id)
+        pageChanged(document.pages[0].id)
+        printAnswers(answers, on: document.pages[0].id, row: 0)
+        bringToFront(document.id)
+        showWindows()
+        showDots(on: id)
+        saveLibrary()
+    }
+
+    /// A window starts at the left side, at the height of the selected part.
+    private func firstFrame(on id: UUID, area: CGRect) -> CGRect? {
+        guard view.bounds.width > 0, let top = view.onScreen(area.origin, of: id)?.y else { return nil }
+        let width = min(PageGeometry.smallSize.width, view.bounds.width - 24)
+        let height = min(width * 1.2, view.bounds.height * 0.6)
+        return CGRect(x: 12, y: min(max(12, top), max(12, view.bounds.height - height - 12)), width: width, height: height)
+    }
+
+    private func dots(on page: Page) -> [PageDot] {
+        guard page.pdfPage != nil else { return [] }
+        var used: [CGPoint] = []
+        return library.windows(onPage: page.id).compactMap { document in
+            guard let window = document.window else { return nil }
+            var point = CGPoint(x: max(14, window.area.minX - 14), y: min(max(14, window.area.minY + 14), page.size.height - 14))
+            // Two windows for the same text must not have the same dot.
+            while used.contains(where: { hypot($0.x - point.x, $0.y - point.y) < 20 }) { point.x += 24 }
+            used.append(point)
+            return PageDot(id: document.id, center: point, open: window.open, title: document.name)
+        }
+    }
+
+    private func showDots(on id: UUID) {
+        if let page = library[page: id] { view.showDots(dots(on: page), of: id) }
+    }
+
     // MARK: Notes
 
+    func note(_ id: UUID) -> AINote? { library.page(ofNote: id)?.notes.first { $0.id == id } }
+
+    func editNote(_ id: UUID) { editing = note(id) }
+
     // A note can be on each page that is on the screen, not only on the open page.
-    func changeNote(_ id: UUID, _ change: (inout AINote) -> Void) {
+    private func changeNote(_ id: UUID, _ change: (inout AINote) -> Void) {
         guard var page = library.page(ofNote: id),
               let i = page.notes.firstIndex(where: { $0.id == id }) else { return }
         change(&page.notes[i])
-        store(page)
+        apply([page.id: PageState(notes: page.notes)])
+    }
+
+    private func moveNote(_ id: UUID, to point: CGPoint) {
+        changeNote(id) { ($0.x, $0.y) = (point.x, point.y) }
+    }
+
+    func saveNote(_ note: AINote, title: String, text: String) {
+        let title = title.isEmpty ? nil : title
+        guard (title, text) != (note.title, note.text) else { return }
+        guard note.printed != nil else {
+            return changeNote(note.id) { ($0.title, $0.text) = (title, text) }
+        }
+        replaceAnswer(note.id, title: title, text: text)
     }
 
     func deleteNote(_ id: UUID) {
-        guard var page = library.page(ofNote: id) else { return }
-        page.notes.removeAll { $0.id == id }
-        store(page)
+        guard let note = note(id), let page = library.page(ofNote: id) else { return }
+        guard note.printed == nil else { return deleteAnswer(id) }
+        apply([page.id: PageState(notes: page.notes.filter { $0.id != id })])
     }
 
-    private func store(_ page: Page) {
-        library[page: page.id] = page
-        pageChanged(page.id)
+    /// What is on a page. Nil is ink that does not change.
+    struct PageState {
+        var ink: PKDrawing?
+        var notes: [AINote]
+    }
+
+    /// Changes some pages in one step that the user can undo and redo.
+    func apply(_ states: [UUID: PageState]) {
+        var old: [UUID: PageState] = [:]
+        for (id, state) in states {
+            guard let page = library[page: id] else { continue }
+            old[id] = PageState(ink: state.ink == nil ? nil : ink(of: id), notes: page.notes)
+        }
+        // When a page with new ink goes away, all undo steps go too. A window that is not on the
+        // screen has no undo steps.
+        let owner = states.keys.compactMap { library.document(ofPage: $0) }.first
+        let target = owner?.window == nil ? view : owner.flatMap { windowViews[$0.id] }
+        target?.undoManager?.registerUndo(withTarget: self) { $0.apply(old) }
+        for (id, state) in states {
+            if let ink = state.ink { setInk(ink, of: id) }
+            guard var page = library[page: id], page.notes != state.notes else { continue }
+            page.notes = state.notes
+            library[page: id] = page
+            pageChanged(id)
+            views.forEach { $0.showNotes(state.notes, of: id) }
+        }
         saveLibrary()
-        view.showNotes(page.notes, of: page.id)
     }
 
     /// Draws the notes again, for example after the user selected a different size.
     func showAllNotes() {
-        for id in view.livePages { view.showNotes(library[page: id]?.notes ?? [], of: id) }
+        for view in views {
+            for id in view.livePages { view.showNotes(library[page: id]?.notes ?? [], of: id) }
+        }
     }
 
     // MARK: Ask
@@ -379,16 +563,23 @@ final class Notebook: NSObject, ObservableObject {
         }
     }
 
-    func pickArea() {
+    /// The user circles an area in the open document, or in a notebook window.
+    func pickArea(in window: UUID? = nil) {
+        cancelPicking()
+        let view = window.flatMap { windowViews[$0] } ?? self.view
         picking = true
         view.pickArea { [weak self] page in
-            [
+            var actions: [AreaPicker.Action] = [
                 .init(title: "Copy", icon: "doc.on.doc") { self?.copy($0, on: page) },
                 .init(title: "Cut", icon: "scissors") { self?.cut($0, on: page) },
                 .init(title: "Ask", icon: "sparkles") { self?.ask(.ask, on: page, area: $0) },
                 .init(title: "Explain", icon: "lightbulb") { self?.ask(.explain, on: page, area: $0) },
                 .init(title: "Delete", icon: "trash", destructive: true) { self?.erase($0, on: page) }
             ]
+            if self?.library[page: page]?.pdfPage != nil {
+                actions.insert(.init(title: "Notebook", icon: "square.and.pencil") { self?.addWindow(on: page, area: $0) }, at: 4)
+            }
+            return actions
         } ended: { [weak self] in
             self?.picking = false
         }
@@ -396,18 +587,19 @@ final class Notebook: NSObject, ObservableObject {
 
     func cancelPicking() {
         if picking { picking = false }
-        view.cancelPicking()
+        views.forEach { $0.cancelPicking() }
     }
 
     /// The page is the memory of the AI, so each request also shows the full page.
     func ask(_ mode: PCClient.Mode, on id: UUID? = nil, area: CGRect? = nil, text: String? = nil) {
         guard ready() else { return }
         let page = id.flatMap { library[page: $0] } ?? pages[index]
-        let area = (area ?? PageGeometry.rect).insetBy(dx: -12, dy: -12)
-            .intersection(PageGeometry.rect).integral
-        let content = self.content(of: page)
+        let picked = area != nil
+        let area = (area ?? page.rect).insetBy(dx: -12, dy: -12).intersection(page.rect).integral
+        let content = readable(page)
         // The user can also ask about the text of a PDF, but only new ink can continue.
-        let hasText = mode != .continue && content.sheet?.rect.intersects(area) == true
+        let hasText = mode != .continue && (content.sheet?.rect.intersects(area) == true
+            || picked && content.notes.contains { $0.printed != nil && $0.frame.intersects(area) })
         guard hasText || content.ink.strokes.contains(where: { $0.renderBounds.intersects(area) }) else {
             message = "There is no ink here. Write something first."
             return
@@ -421,9 +613,24 @@ final class Notebook: NSObject, ObservableObject {
         }
         var question = PCClient.Question(mode: mode, image: picture(area, scale))
         question.text = text.map { String($0.prefix(PCClient.maxText)) }
-        if area != PageGeometry.rect {
-            let pageScale = PictureScale.best(for: PageGeometry.size)
-            question.page = picture(PageGeometry.rect, pageScale)
+        let document = library.document(ofPage: page.id)
+        if let document, let window = document.window {
+            // A window has small pages, so Claude also sees the two pages before this one.
+            let before = document.pages.prefix(while: { $0.id != page.id }).suffix(2).map(readable)
+            if picked || !before.isEmpty {
+                let height = page.size.height * CGFloat(before.count)
+                let pageScale = PictureScale.best(for: CGSize(width: page.size.width, height: height + page.size.height))
+                question.page = PageRenderer.strip(before + [content], scale: pageScale)
+                question.area = box(area.offsetBy(dx: 0, dy: height), pageScale)
+            }
+            if let book = library[page: window.page] {
+                let bookScale = PictureScale.best(for: book.size)
+                question.book = PageRenderer.png(readable(book), area: book.rect, scale: bookScale)
+                question.bookArea = box(window.area, bookScale)
+            }
+        } else if area != page.rect {
+            let pageScale = PictureScale.best(for: page.size)
+            question.page = picture(page.rect, pageScale)
             question.area = box(area, pageScale)
         }
         if mode == .continue, let answered = page.answered {
@@ -449,7 +656,7 @@ final class Notebook: NSObject, ObservableObject {
                 // Explain or Ask looks at one area only, so other new ink still waits for Continue.
                 if mode == .continue { library[page: page.id]?.answered = sent }
                 lastModel = reply.model
-                add(reply.notes, to: page.id, area: area, scale: scale)
+                await add(reply.notes, to: page.id, area: area, scale: scale, picked: picked)
             } catch {
                 message = error.localizedDescription
             }
@@ -461,24 +668,24 @@ final class Notebook: NSObject, ObservableObject {
         return connection.isComplete && !asking
     }
 
+    /// The page for Claude, with the text of answers that the user closed.
+    private func readable(_ page: Page) -> PageContent {
+        var page = page
+        page.notes = page.notes.map(\.isOpen)
+        return content(of: page)
+    }
+
     /// The user can write or change the page while the PC works, so this reads the page again.
-    private func add(_ answers: [PCClient.Answer], to id: UUID, area: CGRect, scale: Double) {
-        guard var page = library[page: id] else { return }
-        let content = self.content(of: page)
-        var obstacles = content.ink.strokes.map(\.renderBounds) + page.notes.map(\.frame)
-        let printed = content.sheet?.textLines ?? []
-        for answer in answers where !answer.text.isEmpty {
-            let anchor = PictureScale.pageRect(box: answer.box, area: area, scale: scale) ?? area
-            let title = answer.title.flatMap { $0.isEmpty ? nil : $0 }
-            var note = AINote(title: title, text: answer.text, x: 0, y: 0)
-            let point = NotePlacer.place(
-                size: NoteStyle.size(of: note), near: anchor, avoiding: obstacles, andText: printed
-            )
-            (note.x, note.y) = (point.x, point.y)
-            page.notes.append(note)
-            obstacles.append(note.frame)
+    private func add(_ answers: [PCClient.Answer], to id: UUID, area: CGRect, scale: Double, picked: Bool) async {
+        // New ink on a page would stop the line that the user draws at this moment.
+        while views.contains(where: \.isWriting) { try? await Task.sleep(for: .milliseconds(200)) }
+        let answers = answers.filter { !$0.text.isEmpty }
+        guard let page = library[page: id], !answers.isEmpty else { return }
+        if page.pdfPage != nil {
+            addWindow(on: id, area: area, answers: answers.map { ($0.title, $0.text) })
+        } else {
+            printAnswers(answers, on: page, area: area, scale: scale, picked: picked)
         }
-        store(page)
     }
 
     // MARK: Copy and paste
@@ -497,7 +704,7 @@ final class Notebook: NSObject, ObservableObject {
             UIPasteboard.general.setItems([[
                 Self.inkType: ink.dataRepresentation(),
                 "public.png": PageRenderer.png(
-                    PageContent(ink: ink, notes: notes, sheet: nil), area: bounds, scale: 2
+                    PageContent(ink: ink, notes: notes.map(\.isOpen), sheet: nil), area: bounds, scale: 2
                 )
             ]])
         } else if !notes.isEmpty {
@@ -522,22 +729,10 @@ final class Notebook: NSObject, ObservableObject {
             message = "There is nothing to delete here."
             return
         }
-        change(id, ink: PKDrawing(strokes: strokes), removing: notes)
-    }
-
-    /// Changes the ink and the notes in one step that the user can undo and redo.
-    private func change(_ id: UUID, ink: PKDrawing, removing: [AINote] = [], adding: [AINote] = []) {
-        guard var page = library[page: id] else { return }
-        let old = self.ink(of: id)
-        // When a page goes away, all undo steps go too, so an undo always finds its page.
-        view.undoManager?.registerUndo(withTarget: self) {
-            $0.change(id, ink: old, removing: adding, adding: removing)
-        }
-        setInk(ink, of: id)
-        guard !removing.isEmpty || !adding.isEmpty else { return }
-        page.notes.removeAll { note in removing.contains { $0.id == note.id } }
-        page.notes += adding
-        store(page)
+        let gone = Set(notes.map(\.id))
+        apply([id: PageState(
+            ink: PKDrawing(strokes: strokes), notes: (library[page: id]?.notes ?? []).filter { !gone.contains($0.id) }
+        )])
     }
 
     func paste() {
@@ -546,10 +741,13 @@ final class Notebook: NSObject, ObservableObject {
             message = "There is no copied ink. Circle some ink and tap Copy first."
             return
         }
-        let id = pages[index].id
-        let move = Selection.offset(of: ink.bounds, toCenter: view.visibleCenter(on: id))
+        let view = activeView ?? self.view
+        let window = windowViews.first { $0.value === view }.flatMap { library[document: $0.key] }
+        let document = window ?? library.document
+        let page = document.pages[document.index]
+        let move = Selection.offset(of: ink.bounds, toCenter: view.visibleCenter(on: page.id), on: page.size)
         let moved = ink.transformed(using: CGAffineTransform(translationX: move.dx, y: move.dy))
-        change(id, ink: self.ink(of: id).appending(moved))
+        apply([page.id: PageState(ink: self.ink(of: page.id).appending(moved), notes: page.notes)])
     }
 
     // MARK: Files
@@ -558,8 +756,10 @@ final class Notebook: NSObject, ObservableObject {
         saveNow()
         let document = library.document
         let url = FileManager.default.temporaryDirectory.appending(path: "\(document.fileName).pdf")
-        let written = Set(pagesWithContent(document).map(\.id))
-        let done = PageRenderer.write(document, source: pdfURL(document.id), to: url) { page in
+        // The pages of a notebook window follow the PDF page that they belong to.
+        let pages = document.pages.flatMap { page in [page] + library.windows(onPage: page.id).flatMap(\.pages) }
+        let written = Set(pagesWithContent(document).map(\.id)).union(library.windows(of: document).flatMap(\.pages).map(\.id))
+        let done = PageRenderer.write(pages, source: pdfURL(document.id), to: url) { page in
             written.contains(page.id) ? content(of: page) : nil
         }
         if !done { message = "The PDF export failed." }
@@ -568,8 +768,9 @@ final class Notebook: NSObject, ObservableObject {
 
     /// All pages with lines, but only the PDF pages that the user wrote on.
     func pagesWithContent(_ document: Document) -> [Page] {
-        document.pages.filter { page in
-            page.pdfPage == nil || !page.notes.isEmpty || backupQueue.changed[page.id] != nil
+        let marked = Set(library.documents.compactMap(\.window?.page))
+        return document.pages.filter { page in
+            page.pdfPage == nil || !page.notes.isEmpty || marked.contains(page.id) || backupQueue.changed[page.id] != nil
                 || FileManager.default.fileExists(atPath: inkURL(page.id).path)
         }
     }
@@ -594,7 +795,7 @@ final class Notebook: NSObject, ObservableObject {
     /// Returns false if the ink is only on the screen.
     @discardableResult
     private func save(_ id: UUID) -> Bool {
-        guard unsaved.contains(id), let ink = view.ink(of: id) else { return true }
+        guard unsaved.contains(id), let ink = screenInk(of: id) else { return true }
         // A page that has no ink and never had ink needs no file.
         if !ink.strokes.isEmpty || FileManager.default.fileExists(atPath: inkURL(id).path) {
             let data = ink.dataRepresentation()
@@ -609,7 +810,7 @@ final class Notebook: NSObject, ObservableObject {
         return true
     }
 
-    private func saveLibrary() {
+    func saveLibrary() {
         do {
             write(try JSONEncoder().encode(library), to: libraryURL)
         } catch {
@@ -693,6 +894,8 @@ extension Notebook {
         if ProcessInfo.processInfo.arguments.contains("--sample-select") { sampleSelect() }
         if ProcessInfo.processInfo.arguments.contains("--sample-pdf") { samplePDF() }
         if ProcessInfo.processInfo.arguments.contains("--sample-text") { sampleText() }
+        if ProcessInfo.processInfo.arguments.contains("--sample-print") { samplePrint() }
+        if ProcessInfo.processInfo.arguments.contains("--sample-window") { sampleWindow() }
         guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
         let strokes = [150.0, 400.0, 1000.0].map(sampleStroke)
         setInk(PKDrawing(strokes: strokes), of: pages[index].id)
@@ -774,10 +977,8 @@ extension Notebook {
             var results = ["pages \(pages.count)", "tabs \(library.tabs.count)"]
             ask(.explain, area: CGRect(x: 100, y: 130, width: 824, height: 200))
             await waitForAnswer()
-            results.append("notes \(pages[0].notes.count)")
-            let text = sheet(for: pages[0])?.textLines ?? []
-            let covered = pages[0].notes.contains { note in text.contains { $0.intersects(note.frame) } }
-            results.append(covered ? "a note covers text" : "\(text.count) lines free")
+            results.append("windows \(openWindows.count) with \(openWindows.first?.pages[0].notes.count ?? 0) answers")
+            results.append("\(pages[0].notes.count) cards")
             setInk(PKDrawing(strokes: [sampleStroke(top: 1000)]), of: pages[0].id)
             try? await Task.sleep(for: .seconds(10)) // Screenshot of page 1.
             showPage(2)
@@ -795,10 +996,10 @@ extension Notebook {
             results.append("ink files \(files.joined())")
             let export = exportPDF().flatMap { PDFDocument(url: $0) }
             results.append("export \(export?.pageCount ?? 0)")
-            for (i, text) in ["Derivatives", "Slide", "Turned"].enumerated() {
+            // The page of the window is after the page that it belongs to.
+            for (i, text) in ["Derivatives", "Demo note", "Slide", "Turned"].enumerated() {
                 results.append(export?.page(at: i)?.string?.contains(text) == true ? "with text" : "no text")
             }
-            results.append(export?.page(at: 0)?.string?.contains("Demo note") == true ? "with note" : "no note")
             write(Data(results.joined(separator: ", ").utf8), to: .documentsDirectory.appending(path: "pdf-test.txt"))
             try? await Task.sleep(for: .seconds(6)) // Screenshot of the slide.
             let down = view.scrollForTest(pages: 1).map { "\($0 + 1)" } ?? "none"
@@ -837,6 +1038,81 @@ extension Notebook {
             write(Data(result.utf8), to: .documentsDirectory.appending(path: "text-test.txt"))
             try? await Task.sleep(for: .seconds(8)) // Screenshot.
             if let text { ask(.explain, on: pages[0].id, area: text.bounds, text: text.string) }
+        }
+    }
+
+    /// Where the ink and the answers are on all pages, in rows.
+    private func rowsForTest() -> String {
+        pages.map { page in
+            let rows = Rows(page.size)
+            let strokes = self.ink(of: page.id).strokes.map { "\(rows.row(at: $0.renderBounds.midY))" }
+            let answers = page.notes.map { "a\(rows.row(at: $0.y + 1))+\($0.printed?.rows ?? 0)" }
+            return (strokes + answers).joined(separator: " ")
+        }.joined(separator: " / ")
+    }
+
+    private func step(_ action: () -> Void) async -> String {
+        action()
+        // Undo joins changes that occur at the same moment.
+        try? await Task.sleep(for: .seconds(1))
+        return rowsForTest()
+    }
+
+    private func sampleAnswer(_ lines: Int) -> PCClient.Answer {
+        let text = (1...lines).map { "Line \($0) of the answer: x² + y₁ = α" }.joined(separator: "\n")
+        return PCClient.Answer(title: "The answer", text: text, box: [])
+    }
+
+    /// Prints answers in a new notebook until the writing needs a second page, then changes them.
+    private func samplePrint() {
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            addNotebook()
+            let id = pages[0].id
+            setInk(PKDrawing(strokes: [165.0, 252.0, 1306.0].map(sampleStroke)), of: id)
+            let first = CGRect(x: 80, y: 100, width: 520, height: 100)
+            var results = [rowsForTest()]
+            for lines in [3, 7] {
+                results.append(await step {
+                    self.printAnswers([self.sampleAnswer(lines)], on: self.pages[0], area: first, scale: 1, picked: true)
+                })
+            }
+            guard let note = pages[0].notes.first?.id else { return }
+            results.append(await step { self.deleteNote(note) })
+            results.append(await step { self.undo() })
+            results.append(await step { self.undo() })
+            results.append(await step { self.redo() })
+            write(Data(results.joined(separator: "\n").utf8), to: .documentsDirectory.appending(path: "print-test.txt"))
+            changeAnswer(note) { $0.highlighted = true }
+            try? await Task.sleep(for: .seconds(6)) // Screenshot.
+            changeAnswer(note) { $0.closed = true }
+            if let last = pages[0].notes.last { view.selectPrintForTest(last, on: id) }
+        }
+    }
+
+    /// Writes a question in the window of the PDF, asks, and closes the window to a dot.
+    private func sampleWindow() {
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard let book = library.listed.first(where: \.isPDF) else { return }
+            openDocument(book.id)
+            showPage(0)
+            guard let window = openWindows.first else { return }
+            var results = ["windows \(openWindows.count)"]
+            let page = window.pages[0].id
+            setInk(PKDrawing(strokes: [sampleStroke(top: 560)]).transformed(using: .init(scaleX: 0.7, y: 1)), of: page)
+            ask(.ask, on: page, area: CGRect(x: 40, y: 510, width: 440, height: 90))
+            await waitForAnswer()
+            addWindow(on: pages[0].id, area: CGRect(x: 100, y: 900, width: 300, height: 60))
+            results.append("windows \(openWindows.count)")
+            let answers = library[document: window.id]?.pages.map { "\($0.notes.count)" } ?? []
+            results.append("answers \(answers.joined(separator: "+"))")
+            try? await Task.sleep(for: .seconds(8)) // Screenshot of two windows.
+            toggleWindow(window.id)
+            results.append("windows \(openWindows.count)")
+            results.append("ink \(loadInk(page).strokes.count)")
+            results.append("dots \(dots(on: pages[0]).count)")
+            write(Data(results.joined(separator: ", ").utf8), to: .documentsDirectory.appending(path: "window-test.txt"))
         }
     }
 

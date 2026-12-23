@@ -1,22 +1,35 @@
 import PencilKit
 
 /// One page of paper: the lines or the PDF, the ink, the AI notes above it, and the area picker.
-final class PageView: UIView, PKCanvasViewDelegate {
+final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
     let id: UUID
     let canvas = PKCanvasView()
-    let notesLayer = NotesLayer(frame: PageGeometry.rect)
-    let areaPicker = AreaPicker(frame: PageGeometry.rect)
+    let printLayer: PrintLayer
+    let notesLayer: NotesLayer
+    let areaPicker: AreaPicker
     let selector: TextSelector
-    private let paper = PaperView(frame: PageGeometry.rect)
+    private let paper: PaperView
+    private let size: CGSize
     /// The user changed the ink here, so there are undo steps for this page.
     var edited = false
     var onInkChange: (() -> Void)?
     var onToolStart: (() -> Void)?
+    /// What the user can do with a printed answer after a tap on it.
+    var printActions: ((UUID) -> [UIAction])?
+    var onOpenPrint: ((UUID) -> Void)?
+    private var tapped: AINote?
+    private let tap = UITapGestureRecognizer()
+    private lazy var menu = UIEditMenuInteraction(delegate: self)
 
     init(id: UUID, content: PageContent) {
         self.id = id
+        size = content.size
         selector = TextSelector(sheet: content.sheet)
-        super.init(frame: PageGeometry.rect)
+        paper = PaperView(frame: content.rect)
+        printLayer = PrintLayer(frame: content.rect)
+        notesLayer = NotesLayer(frame: content.rect)
+        areaPicker = AreaPicker(frame: content.rect)
+        super.init(frame: content.rect)
         overrideUserInterfaceStyle = .light
         paper.show(content.sheet)
         canvas.backgroundColor = .clear // Shows the paper below the ink.
@@ -25,16 +38,24 @@ final class PageView: UIView, PKCanvasViewDelegate {
         canvas.contentInsetAdjustmentBehavior = .never
         if !content.ink.strokes.isEmpty { canvas.drawing = content.ink }
         canvas.delegate = self
-        notesLayer.show(content.notes)
+        showNotes(content.notes)
+        notesLayer.showDots(content.dots)
         // The selector is below the notes, so that the user can still tap a note.
-        for view in [paper, canvas, selector, notesLayer, areaPicker] { addSubview(view) }
-        for view in [paper, selector, notesLayer, areaPicker] {
+        for view in [paper, printLayer, canvas, selector, notesLayer, areaPicker] { addSubview(view) }
+        for view in [paper, printLayer, selector, notesLayer, areaPicker] {
             view.layer.anchorPoint = .zero
             view.layer.position = .zero
         }
         areaPicker.isHidden = true
         selector.isHidden = true
         selector.onStart = { [weak self] in self?.onToolStart?() }
+        // The answers are below the canvas, so the page looks for a tap of a finger on them.
+        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        tap.delegate = self
+        tap.cancelsTouchesInView = false
+        tap.addTarget(self, action: #selector(tappedPrint))
+        addGestureRecognizer(tap)
+        addInteraction(menu)
     }
 
     required init?(coder: NSCoder) { fatalError("Not used") }
@@ -44,8 +65,9 @@ final class PageView: UIView, PKCanvasViewDelegate {
     func layout(zoom: CGFloat, window: CGRect) {
         let scale = CGAffineTransform(scaleX: zoom, y: zoom)
         if paper.transform != scale {
-            for view in [paper, selector, notesLayer, areaPicker] { view.transform = scale }
+            for view in [paper, printLayer, selector, notesLayer, areaPicker] { view.transform = scale }
             paper.zoomChanged(to: zoom)
+            printLayer.zoomChanged(to: zoom)
         }
         if canvas.frame != window { canvas.frame = window }
         if canvas.zoomScale != zoom {
@@ -55,8 +77,8 @@ final class PageView: UIView, PKCanvasViewDelegate {
             canvas.minimumZoomScale = zoom
             canvas.maximumZoomScale = zoom
         }
-        let size = CGSize(width: PageGeometry.size.width * zoom, height: PageGeometry.size.height * zoom)
-        if canvas.contentSize != size { canvas.contentSize = size }
+        let full = CGSize(width: size.width * zoom, height: size.height * zoom)
+        if canvas.contentSize != full { canvas.contentSize = full }
         if canvas.contentOffset != window.origin { canvas.contentOffset = window.origin }
     }
 
@@ -70,6 +92,53 @@ final class PageView: UIView, PKCanvasViewDelegate {
     func setSelecting(_ selecting: Bool) {
         if !selecting { selector.clear() }
         selector.isHidden = !selecting
+    }
+
+    func showNotes(_ notes: [AINote]) {
+        printLayer.show(notes)
+        notesLayer.show(notes)
+    }
+
+    // MARK: Menu of a printed answer
+
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard gesture === tap else { return super.gestureRecognizerShouldBegin(gesture) }
+        return areaPicker.isHidden && printLayer.note(at: tap.location(in: printLayer)) != nil
+    }
+
+    func gestureRecognizer(
+        _ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        gesture === tap
+    }
+
+    @objc private func tappedPrint() {
+        if let note = printLayer.note(at: tap.location(in: printLayer)) { select(note) }
+    }
+
+    func select(_ note: AINote) {
+        if note.printed?.closed == true {
+            onOpenPrint?(note.id)
+            return
+        }
+        tapped = note
+        let frame = printLayer.convert(note.frame, to: self)
+        menu.presentEditMenu(with: UIEditMenuConfiguration(
+            identifier: nil, sourcePoint: CGPoint(x: frame.midX, y: frame.minY)
+        ))
+    }
+
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+        suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        tapped.map { UIMenu(children: printActions?($0.id) ?? []) }
+    }
+
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration
+    ) -> CGRect {
+        tapped.map { printLayer.convert($0.frame, to: self) } ?? .zero
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { onInkChange?() }
@@ -91,6 +160,11 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
     var onSettled: (() -> Void)?
     var onMoveNote: ((UUID, CGPoint) -> Void)?
     var onTapNote: ((UUID) -> Void)?
+    var onTapDot: ((UUID) -> Void)?
+    var printActions: ((UUID) -> [UIAction])?
+    var onOpenPrint: ((UUID) -> Void)?
+    /// The user started to write here.
+    var onActive: (() -> Void)?
     var onUndoCleared: (() -> Void)?
     var onPencilTap: (() -> Void)?
 
@@ -129,12 +203,12 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
 
     private var policy: PKCanvasViewDrawingPolicy { fingerDraws ? .anyInput : .pencilOnly }
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(isWindow: Bool = false) {
+        super.init(frame: .zero)
         backgroundColor = .systemGray5
         overrideUserInterfaceStyle = .light
         contentInsetAdjustmentBehavior = .never
-        contentInset.bottom = 80 // Lets the end of the last page move above the pencil bar.
+        contentInset.bottom = isWindow ? 0 : 80 // Lets the end of the last page move above the pencil bar.
         alwaysBounceVertical = true
         delaysContentTouches = false
         delegate = self
@@ -144,6 +218,8 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         pinch.allowedTouchTypes = fingers
         pinch.addTarget(self, action: #selector(pinched))
         addGestureRecognizer(pinch)
+        // One double tap of the Pencil must not count again in each window.
+        if isWindow { return }
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         addInteraction(pencil)
@@ -159,13 +235,34 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
     // MARK: Pages
 
     /// Shows a list of pages. Pages that were there before stay as they are.
-    func show(_ ids: [UUID], index: Int) {
+    func show(_ ids: [UUID], index: Int, size: CGSize = PageGeometry.size) {
+        stack.page = size
+        setIDs(ids)
+        scroll(to: index)
+    }
+
+    /// Adds or removes pages, but does not move what the user looks at.
+    func update(_ new: [UUID]) {
+        guard new != ids, !ids.isEmpty, stack.viewport != .zero else { return setIDs(new) }
+        let i = stack.pages(in: bounds).lowerBound
+        let id = ids[i]
+        let inside = contentOffset.y - stack.frame(i).minY
+        setIDs(new)
+        if let i = ids.firstIndex(of: id) {
+            contentOffset = limited(CGPoint(x: contentOffset.x, y: stack.frame(i).minY + inside))
+        }
+        setNeedsLayout()
+    }
+
+    /// Saves and removes all pages.
+    func close() { setIDs([]) }
+
+    private func setIDs(_ ids: [UUID]) {
         self.ids = ids
-        stack.count = ids.count
+        stack.count = max(1, ids.count)
         let known = Set(ids)
         for id in live.keys where !known.contains(id) { remove(id) }
         contentSize = stack.contentSize
-        scroll(to: index)
     }
 
     func scroll(to index: Int) {
@@ -185,7 +282,24 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         return true
     }
 
-    func showNotes(_ notes: [AINote], of id: UUID) { live[id]?.notesLayer.show(notes) }
+    func showNotes(_ notes: [AINote], of id: UUID) { live[id]?.showNotes(notes) }
+    func showDots(_ dots: [PageDot], of id: UUID) { live[id]?.notesLayer.showDots(dots) }
+
+    /// The Pencil is on a page now.
+    var isWriting: Bool {
+        live.values.contains {
+            [.began, .changed].contains($0.canvas.drawingGestureRecognizer.state) || $0.selector.isSelecting
+        }
+    }
+
+    /// Where a point of a page is on the screen.
+    func onScreen(_ point: CGPoint, of id: UUID) -> CGPoint? {
+        guard let i = ids.firstIndex(of: id) else { return nil }
+        let frame = stack.frame(i)
+        return CGPoint(
+            x: frame.minX + point.x * stack.zoom - bounds.minX, y: frame.minY + point.y * stack.zoom - bounds.minY
+        )
+    }
 
     var livePages: [UUID] { Array(live.keys) }
 
@@ -242,10 +356,14 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
                 gesture.isEnabled = false
                 gesture.isEnabled = true
             }
+            onActive?()
             onCurrent?(id)
         }
         page.notesLayer.onMove = { [weak self] in self?.onMoveNote?($0, $1) }
         page.notesLayer.onTap = { [weak self] in self?.onTapNote?($0) }
+        page.notesLayer.onTapDot = { [weak self] in self?.onTapDot?($0) }
+        page.printActions = { [weak self] in self?.printActions?($0) ?? [] }
+        page.onOpenPrint = { [weak self] in self?.onOpenPrint?($0) }
         page.selector.fingerSelects = fingerDraws
         page.selector.actions = textActions?(id) ?? []
         page.selector.onNoText = { [weak self] in self?.onNoText?() }
@@ -277,10 +395,7 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
     // MARK: Scroll and zoom
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        let writing = live.values.contains {
-            [.began, .changed].contains($0.canvas.drawingGestureRecognizer.state) || $0.selector.isSelecting
-        }
-        if writing, gesture === panGestureRecognizer || gesture === pinch { return false }
+        if isWriting, gesture === panGestureRecognizer || gesture === pinch { return false }
         return super.gestureRecognizerShouldBegin(gesture)
     }
 
@@ -369,6 +484,8 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         live[id]?.selector.showMenu()
         return live[id]?.selector.selected
     }
+
+    func selectPrintForTest(_ note: AINote, on id: UUID) { live[id]?.select(note) }
 
     var menuIsOpen: Bool { live.values.contains { $0.areaPicker.menuIsOpen } }
 

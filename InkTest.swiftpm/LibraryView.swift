@@ -53,7 +53,7 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            List(notebook.library.documents) { document in
+            List(notebook.library.listed) { document in
                 row(document)
             }
             .navigationTitle("Documents")

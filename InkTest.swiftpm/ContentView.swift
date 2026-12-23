@@ -16,6 +16,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if notebook.library.tabs.count > 1 { TabStrip(notebook: notebook) }
                 CanvasView(view: notebook.view, fingerDraws: fingerDraws)
+                    .overlay { WindowsView(notebook: notebook, fingerDraws: fingerDraws) }
                     .overlay { PencilBar(notebook: notebook).padding(.bottom, 12) }
             }
                 .ignoresSafeArea(edges: .bottom)
@@ -33,10 +34,7 @@ struct ContentView: View {
         }
         .sheet(item: $notebook.editing) { note in
             NoteEditor(note: note) { title, text in
-                notebook.changeNote(note.id) {
-                    $0.title = title.isEmpty ? nil : title
-                    $0.text = text
-                }
+                notebook.saveNote(note, title: title, text: text)
             } delete: {
                 notebook.deleteNote(note.id)
             }

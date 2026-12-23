@@ -4,6 +4,8 @@ import CoreGraphics
 enum PageGeometry {
     static let size = CGSize(width: 1024, height: 1448)
     static let rect = CGRect(origin: .zero, size: size)
+    /// A6, for a notebook window on a PDF page. It is half as wide as A4.
+    static let smallSize = CGSize(width: 512, height: 724)
 }
 
 enum PDFPlacement {
@@ -17,12 +19,15 @@ enum PDFPlacement {
     }
 }
 
-/// A4 paper with lines, 6 mm apart.
+/// Paper with lines, 6 mm apart.
 enum RuledPaper {
     static let spacing = 6 * PageGeometry.size.width / 210
-    static let lines: [CGFloat] = Array(
-        stride(from: 3 * spacing, through: PageGeometry.size.height - spacing, by: spacing)
-    )
+
+    static func lines(_ size: CGSize = PageGeometry.size) -> [CGFloat] {
+        // A small page has a small space at the top.
+        let first: CGFloat = size.width < PageGeometry.size.width ? 2 : 3
+        return Array(stride(from: first * spacing, through: size.height - spacing, by: spacing))
+    }
 
     /// The height of a line on the page. If it is less than one pixel, some lines are not drawn.
     static func thickness(zoom: CGFloat, pixelsPerPoint: CGFloat) -> CGFloat {
@@ -30,9 +35,9 @@ enum RuledPaper {
     }
 
     /// The lines in the space below a PDF page. A normal page has all lines.
-    static func lines(below pdf: CGRect?) -> [CGFloat] {
-        guard let pdf else { return lines }
-        return lines.filter { $0 >= pdf.maxY + spacing }
+    static func lines(_ size: CGSize, below pdf: CGRect?) -> [CGFloat] {
+        guard let pdf else { return lines(size) }
+        return lines(size).filter { $0 >= pdf.maxY + spacing }
     }
 }
 
@@ -40,13 +45,14 @@ enum RuledPaper {
 struct PageStack {
     static let gap: CGFloat = 16
 
+    var page = PageGeometry.size
     var count = 1
     var zoom: CGFloat = 1
     private(set) var viewport = CGSize.zero
 
-    private var step: CGFloat { (PageGeometry.size.height + Self.gap) * zoom }
+    private var step: CGFloat { (page.height + Self.gap) * zoom }
     private var pageSize: CGSize {
-        CGSize(width: PageGeometry.size.width * zoom, height: PageGeometry.size.height * zoom)
+        CGSize(width: page.width * zoom, height: page.height * zoom)
     }
 
     /// A page that is smaller than the screen is in the center.
@@ -57,10 +63,10 @@ struct PageStack {
     }
 
     /// The zoom at which a page is as wide as the screen.
-    private var fit: CGFloat { viewport.width / PageGeometry.size.width }
+    private var fit: CGFloat { viewport.width / page.width }
     var maximumZoom: CGFloat { fit * 3 }
     /// A third of the zoom that shows one full page, so about three pages are on the screen.
-    var minimumZoom: CGFloat { min(fit, viewport.height / PageGeometry.size.height) / 3 }
+    var minimumZoom: CGFloat { min(fit, viewport.height / page.height) / 3 }
 
     func limited(_ zoom: CGFloat) -> CGFloat { min(max(zoom, minimumZoom), maximumZoom) }
 
@@ -96,11 +102,11 @@ struct PageStack {
     /// The part of a page that needs a canvas. It has a constant size, is never larger than
     /// the screen, and covers all of the page that is visible.
     func window(_ i: Int, in visible: CGRect) -> CGRect {
-        let page = frame(i)
-        let size = CGSize(width: min(viewport.width, page.width), height: min(viewport.height, page.height))
+        let frame = self.frame(i)
+        let size = CGSize(width: min(viewport.width, frame.width), height: min(viewport.height, frame.height))
         return CGRect(
-            x: min(max(0, visible.minX - page.minX), page.width - size.width),
-            y: min(max(0, visible.minY - page.minY), page.height - size.height),
+            x: min(max(0, visible.minX - frame.minX), frame.width - size.width),
+            y: min(max(0, visible.minY - frame.minY), frame.height - size.height),
             width: size.width, height: size.height
         )
     }
@@ -119,8 +125,8 @@ enum Selection {
     }
 
     /// Moves an item to a center point, but keeps it on the page.
-    static func offset(of item: CGRect, toCenter center: CGPoint) -> CGVector {
-        let page = PageGeometry.rect
+    static func offset(of item: CGRect, toCenter center: CGPoint, on size: CGSize = PageGeometry.size) -> CGVector {
+        let page = CGRect(origin: .zero, size: size)
         let x = min(max(0, center.x - item.width / 2), max(0, page.maxX - item.width))
         let y = min(max(0, center.y - item.height / 2), max(0, page.maxY - item.height))
         return CGVector(dx: x - item.minX, dy: y - item.minY)
@@ -172,53 +178,5 @@ enum PictureScale {
             width: (box[2] - box[0]) / scale, height: (box[3] - box[1]) / scale
         ).intersection(area)
         return rect.isNull ? nil : rect
-    }
-}
-
-enum NotePlacer {
-    static let step = 16.0
-    static let margin = 24.0
-    static let gap = 8.0
-
-    /// The free position nearest to `anchor`. It prefers the space below or beside the ink.
-    /// A note can cover the text of a PDF if there is no other space, but not the user's ink.
-    static func place(
-        size: CGSize, near anchor: CGRect, avoiding obstacles: [CGRect], andText text: [CGRect] = []
-    ) -> CGPoint {
-        let limits = PageGeometry.rect.insetBy(dx: margin, dy: margin)
-        // On a full page, a note on top of ink is better than no note: the user can move it.
-        return (text.isEmpty ? nil : free(size, near: anchor, avoiding: obstacles + text))
-            ?? free(size, near: anchor, avoiding: obstacles)
-            ?? CGPoint(
-                x: min(max(anchor.minX, limits.minX), max(limits.minX, limits.maxX - size.width)),
-                y: min(max(anchor.maxY + gap, limits.minY), max(limits.minY, limits.maxY - size.height))
-            )
-    }
-
-    private static func free(_ size: CGSize, near anchor: CGRect, avoiding obstacles: [CGRect]) -> CGPoint? {
-        let limits = PageGeometry.rect.insetBy(dx: margin, dy: margin)
-        let maxX = max(limits.minX, limits.maxX - size.width)
-        let maxY = max(limits.minY, limits.maxY - size.height)
-        let blocked = obstacles.map { $0.insetBy(dx: -gap, dy: -gap) }
-
-        var best: (point: CGPoint, cost: Double)?
-        for y in stride(from: limits.minY, through: maxY, by: step) {
-            for x in stride(from: limits.minX, through: maxX, by: step) {
-                let rect = CGRect(origin: CGPoint(x: x, y: y), size: size)
-                let newCost = cost(of: rect, near: anchor)
-                if let best, newCost >= best.cost { continue }
-                if blocked.contains(where: { $0.intersects(rect) }) { continue }
-                best = (rect.origin, newCost)
-            }
-        }
-        return best?.point
-    }
-
-    private static func cost(of rect: CGRect, near anchor: CGRect) -> Double {
-        let dx = max(0, max(anchor.minX - rect.maxX, rect.minX - anchor.maxX))
-        let dy = max(0, max(anchor.minY - rect.maxY, rect.minY - anchor.maxY))
-        let above = rect.maxY <= anchor.minY ? 60.0 : 0
-        let sideways = 0.2 * min(abs(rect.minX - anchor.minX), abs(rect.minX - anchor.maxX))
-        return (dx * dx + dy * dy).squareRoot() + above + sideways
     }
 }

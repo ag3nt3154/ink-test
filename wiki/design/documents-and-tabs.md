@@ -83,13 +83,49 @@ How the pages work:
 
 ## Step C: side by side and pasted pictures
 
-The user decided on 2026-12-23 that the new AI notes (printed answers and notebook windows,
-see "Later") come before the side by side view. The user then delayed the side by side view:
+The user decided on 2026-12-23 that the new AI notes (printed answers and notebook windows) come before the side by side view. The user then delayed the side by side view:
 a window above the textbook can be moved, so it does not block the text.
 
 - A button shows two tabs next to each other, each with its own page and zoom.
 - Copy from a PDF gives a picture, and also text if the PDF has text.
 - A pasted picture is a new item under the ink. The user can move it and change its size.
+
+## New AI notes
+
+The user decided this on 2026-12-23 and asked to build it on its own branch
+(`feature/new-ai-notes`, version 0.10). The iPad test is still necessary.
+
+**In a notebook, an answer is printed on the lines** (`NotebookPrint`, `PrintFlow`).
+
+- A fixed rule gives the place, not the AI: on the left, at the start of the next line below the
+  question. An answer goes below an older answer to the same question.
+- Free lines are used first. If they are not sufficient, all writing below moves down by full
+  lines. A stroke moves if its center is below the question. Lines that do not fit go to the next
+  page if it is empty, or else to a new page. A drawing moves as one piece with what is beside it.
+- An answer that crosses a page has two parts (`AINote.Printed.from`) with the same text and the
+  same `answer` id. The letter size is saved in the answer, because a later change of the setting
+  must not move the ink.
+- A tap with a finger opens the menu: Close (a dot that keeps its lines), Highlight, Copy, Edit and
+  Delete. Delete moves the writing back by the lines that the answer moved it. The Pencil can write
+  on an answer, because the answers are below the ink.
+- Each change is one undo step. Undo does not remove a page that was added.
+- Notes from version 0.9 and older stay as cards.
+
+**On a PDF page, an answer opens a small notebook in a floating window** (`WindowsView`).
+
+- A window is a `Document` with a `window` place: the PDF page, the area, the frame, and if it is
+  open. So saving, backup and restore need no second system. It is not in the document list.
+- Its pages are A6 (512 x 724) with the same 6 mm lines. The user said "A5 is fine, but maybe A6".
+  Ask the user after the iPad test, because saved ink depends on the size.
+- It opens on the left, at the height of the selected part. The user can move it, pull the corner to
+  make it larger, and close it to a dot on the PDF page. Many windows can be open. A larger window
+  shows the page larger. It does not show more paper.
+- "Notebook" in the selection menu opens an empty window.
+- Claude gets the circled part, up to three pages of the window, and the PDF page with the area.
+- The export puts the pages of a window after its PDF page.
+- A lined page inside a PDF works as a notebook page. A slide with lines below it is a PDF page.
+
+The user refused one fixed panel together with the sidebar, and numbered marks.
 
 ## Later
 
@@ -100,31 +136,6 @@ a window above the textbook can be moved, so it does not block the text.
   tap on a note goes to its page.
 - AI notes as Markdown and not only plain text (idea of the user, 2026-12-23). Now the server
   prompt forbids Markdown, and `NoteStyle` draws plain text. Plan it together with LaTeX layout.
-- **AI notes look different in a notebook and in a PDF** (direction of the user on
-  2026-12-23, after three drawings). Not built.
-  - **PDF page: a small notebook in a floating window** (idea of the user). It has the functions
-    of a normal notebook: lines, Pencil, eraser, Ask, and answers printed on the lines. It
-    closes to a dot on the PDF page. A PDF can have many of them, and more than one can be open.
-    This replaces the earlier idea of a card with a text field.
-  - **The pages in a window are small:** the user said that A5 is fine, but maybe A6. Proposed:
-    A6 (512 x 724 points, half of the A4 width) with the same 6 mm lines, and the user can make
-    the window larger. Try it on the iPad before the size is final, because saved ink depends on it.
-  - **Notebook page: printed on the lines**, as part of the notes. The user writes the next
-    question below it on the page. Everything below moves down by full lines. The user can
-    select an answer to close, highlight or delete it.
-  - **A fixed rule gives the position, not the AI:** an answer starts on the left, at the start
-    of the next line (user, 2026-12-23). The next line is the first one below the question.
-    Proposed for a PDF, where there are no lines: the window opens at the left side of the page,
-    at the height of the selected part, and the user can move it.
-  - Proposed, not decided: a closed answer keeps its space, and a deleted one gives it back.
-    Lines that do not fit go to the next page, or to a new page if that one has writing. One
-    undo step puts all ink back. A stroke moves only if most of it is below the answer, so a
-    drawing beside the text can move too. A lined page inside a PDF works as a notebook page;
-    a slide with lines below it is a PDF page.
-  - Proposed, not decided, for the windows: Explain or Ask on a PDF opens a new window with the
-    answer. Claude also gets the PDF page and the circled area. Each window is a small document
-    that belongs to a place on a PDF page. `PagesView` shows it, and the backup and the export must include it.
-  - The user refused one fixed panel together with the sidebar, and numbered marks.
 - LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
 ## Required tests

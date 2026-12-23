@@ -125,6 +125,9 @@ extension Notebook {
 
             for id in list.documents ?? [] where !here.contains(id) {
                 var document = try await client.backupDocument(id)
+                // A window needs its PDF page. Without it, its pages come back below.
+                if let page = document.window?.page, library[page: page] == nil,
+                   !restored.contains(where: { $0.pages.contains { $0.id == page } }) { continue }
                 if document.isPDF {
                     // The PDF is possibly not on the PC yet. Its pages then come back below.
                     guard list.pdfs?.contains(id) == true else { continue }
@@ -140,6 +143,7 @@ extension Notebook {
             for id in list.pages where missing.contains(id) {
                 if var page = try await load(id) {
                     page.pdfPage = nil
+                    page.small = nil
                     others.append(page)
                 }
             }

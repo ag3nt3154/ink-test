@@ -28,7 +28,7 @@ jobs:
 
       - name: Test page logic
         run: |
-          swiftc Library.swift PageGeometry.swift AIOptions.swift BackupQueue.swift MathText.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
+          swiftc Library.swift PageGeometry.swift PrintFlow.swift AIOptions.swift BackupQueue.swift MathText.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
           "$RUNNER_TEMP/logic-tests"
 
       - name: Prepare
@@ -137,7 +137,7 @@ jobs:
           cat "$DATA/pdf-test.txt"
           cp "$DATA"/document-*.pdf "$OUT/sample-book.pdf"
           cp "$DATA/../tmp/Sample book.pdf" "$OUT/export.pdf"
-          test "$(cat "$DATA/pdf-test.txt")" = "pages 3, tabs 2, notes 2, 10 lines free, notebook page 1, book page 2, strokes 1, ink files 110, export 3, with text, with text, with text, with note"
+          test "$(cat "$DATA/pdf-test.txt")" = "pages 3, tabs 2, windows 1 with 2 answers, 0 cards, notebook page 1, book page 2, strokes 1, ink files 110, export 4, with text, with text, with text, with text"
           sleep 2
           xcrun simctl io "$UDID" screenshot "$OUT/8-slide.png"
           for i in $(seq 10); do test -f "$DATA/scroll-test.txt" && break; sleep 2; done
@@ -147,7 +147,7 @@ jobs:
           sleep 2
           xcrun simctl io "$UDID" screenshot "$OUT/10-zoomed-out.png"
           BOOK=$(jq -r '.documents[1].id' "$DATA/library.json")
-          PAGE=$(jq -r '.documents[1].pages[0].id' "$DATA/library.json")
+          PAGE=$(jq -r '.documents[2].pages[0].id' "$DATA/library.json")
           for i in $(seq 20); do
             test -f "$BACKUP/documents/$BOOK/source.pdf" && test -f "$BACKUP/pdf/Sample book/Page 002.pdf" && break
             sleep 2
@@ -169,6 +169,40 @@ jobs:
           cmp "$DATA/document-$BOOK.pdf" "$BACKUP/documents/$BOOK/source.pdf"
           test "$(jq --arg id "$PAGE" '[.documents[].pages[] | select(.id == $id) | .notes[]] | length' "$DATA/library.json")" = 2
           test -f "$DATA/ink-$PAGE.pkdrawing"
+
+      - name: Test printed answers on the lines of a notebook
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-print \
+            -test-address 127.0.0.1:8765 -test-code ci-code
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
+          for i in $(seq 15); do test -f "$DATA/print-test.txt" && break; sleep 2; done
+          sleep 2
+          xcrun simctl io "$UDID" screenshot "$OUT/12-printed.png"
+          sleep 7
+          xcrun simctl io "$UDID" screenshot "$OUT/13-answer-menu.png"
+          cat "$DATA/print-test.txt"
+          # Rows of the ink, then a<row>+<rows> for each answer. A slash is the next page.
+          printf '%s\n' "3 6 42" "3 10 a5+4 / 1" "3 18 a5+4 a9+8 / 1" "3 14 a5+8 / 1" \
+            "3 18 a5+4 a9+8 / 1" "3 10 a5+4 / 1" "3 18 a5+4 a9+8 / 1" > "$RUNNER_TEMP/rows.txt"
+          (cat "$DATA/print-test.txt"; echo) | diff "$RUNNER_TEMP/rows.txt" -
+
+      - name: Test notebook windows on a PDF page
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-window \
+            -test-address 127.0.0.1:8765 -test-code ci-code
+          sleep 9
+          xcrun simctl io "$UDID" screenshot "$OUT/14-windows.png"
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
+          for i in $(seq 15); do test -f "$DATA/window-test.txt" && break; sleep 2; done
+          sleep 1
+          xcrun simctl io "$UDID" screenshot "$OUT/15-window-closed.png"
+          cat "$DATA/window-test.txt"
+          grep -qE "^windows 1, windows 2, answers [34]\+[12], windows 1, ink 1, dots 2$" "$DATA/window-test.txt"
+          grep "ask: .* picture and the page and the book" "$OUT/server.log"
 
       - name: Test the text selection in a PDF
         run: |

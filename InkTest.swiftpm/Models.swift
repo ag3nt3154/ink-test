@@ -3,6 +3,9 @@ import UIKit
 
 extension AINote {
     var frame: CGRect {
+        if let printed {
+            return CGRect(x: x, y: y, width: NoteStyle.width(of: self, printed), height: height(printed))
+        }
         // A new font can make an old note larger, but it must stay on the page.
         let size = NoteStyle.size(of: self)
         let page = PageGeometry.rect
@@ -10,6 +13,23 @@ extension AINote {
             x: min(x, max(0, page.maxX - size.width)), y: min(y, max(0, page.maxY - size.height)),
             width: size.width, height: size.height
         )
+    }
+
+    /// A closed answer shows only a dot.
+    private func height(_ printed: Printed) -> CGFloat {
+        CGFloat(printed.closed ? 1 : printed.rows) * Rows.height
+    }
+
+    /// All rows that a printed answer keeps, or the frame of a card.
+    var block: CGRect {
+        guard let printed else { return frame }
+        return CGRect(x: x, y: y, width: printed.width, height: CGFloat(printed.rows) * Rows.height)
+    }
+
+    var isOpen: AINote {
+        var copy = self
+        copy.printed?.closed = false
+        return copy
     }
 }
 
@@ -34,8 +54,9 @@ enum NoteStyle {
     private static let bar = UIColor(red: 0.29, green: 0.39, blue: 0.79, alpha: 1)
 
     /// The LaTeX font. Math symbols that it does not have come from its partner font.
-    static var font: UIFont {
-        let size = fontSize
+    static var font: UIFont { font(fontSize) }
+
+    private static func font(_ size: Double) -> UIFont {
         guard hasFonts, let serif = UIFont(name: "CMUSerif-Roman", size: size) else {
             // The serif font of Apple, "New York".
             let system = UIFont.systemFont(ofSize: size * 0.9).fontDescriptor
@@ -67,25 +88,30 @@ enum NoteStyle {
         return result
     }
 
-    private static func styled(_ string: String, color: UIColor) -> NSAttributedString {
-        let font = Self.font
+    private static func styled(
+        _ string: String, color: UIColor, size: Double = NoteStyle.fontSize, print: Bool = false
+    ) -> NSAttributedString {
+        let font = Self.font(size)
         let lines = NSMutableParagraphStyle()
         lines.lineSpacing = 2
-        let size = font.pointSize
+        let size = Double(font.pointSize)
         let small = font.withSize(size * 0.7)
         let math = UIFont(name: "LatinModernMath-Regular", size: size) ?? font
         let result = NSMutableAttributedString()
         for piece in MathText.pieces(of: string) {
             var look: [NSAttributedString.Key: Any] = [.foregroundColor: color, .paragraphStyle: lines]
+            // Core Text draws the printed answers, and it has its own names for the color and the offset.
+            if print { look[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = color.cgColor }
+            let offset = print ? NSAttributedString.Key(kCTBaselineOffsetAttributeName as String) : .baselineOffset
             switch piece.style {
             case .normal: look[.font] = font
             case .math: look[.font] = math
             case .raised:
                 look[.font] = small
-                look[.baselineOffset] = size * 0.36
+                look[offset] = size * 0.36
             case .lowered:
                 look[.font] = small
-                look[.baselineOffset] = -size * 0.15
+                look[offset] = -size * 0.15
             }
             result.append(NSAttributedString(string: piece.text, attributes: look))
         }
@@ -103,7 +129,76 @@ enum NoteStyle {
         )
     }
 
+    // MARK: Printed answers
+
+    private static let printLeft = 14.0 // The space for the bar.
+    private static let marker = UIColor(red: 1, green: 0.94, blue: 0.62, alpha: 1)
+
+    /// The text as one line for each row of the page.
+    static func rows(title: String?, text: String, size: Double, width: Double) -> [CTLine] {
+        var result: [CTLine] = []
+        func add(_ string: String, _ color: UIColor) {
+            for paragraph in string.split(whereSeparator: \.isNewline) {
+                let string = styled(String(paragraph), color: color, size: size, print: true)
+                let setter = CTTypesetterCreateWithAttributedString(string)
+                var start = 0
+                while start < string.length {
+                    let count = max(1, CTTypesetterSuggestLineBreak(setter, start, width - printLeft))
+                    result.append(CTTypesetterCreateLine(setter, CFRange(location: start, length: count)))
+                    start += count
+                }
+            }
+        }
+        if let title { add(title, bar) }
+        add(text, Self.text)
+        return result
+    }
+
+    private static func rows(of note: AINote, _ printed: AINote.Printed) -> ArraySlice<CTLine> {
+        rows(title: note.title, text: note.text, size: printed.size, width: printed.width)
+            .dropFirst(printed.from).prefix(printed.rows)
+    }
+
+    static func width(of note: AINote, _ printed: AINote.Printed) -> CGFloat {
+        if printed.closed { return Rows.height }
+        let widths = rows(of: note, printed).map { CTLineGetTypographicBounds($0, nil, nil, nil) }
+        return min(printed.width, (widths.max() ?? 0) + printLeft + 6)
+    }
+
+    static func drawPrinted(_ note: AINote, _ printed: AINote.Printed, in rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        if printed.closed {
+            drawDot(at: CGPoint(x: rect.minX + Rows.height / 2, y: rect.minY + Rows.height / 2))
+            return
+        }
+        if printed.highlighted {
+            marker.setFill()
+            UIBezierPath(roundedRect: rect.insetBy(dx: 0, dy: 2), cornerRadius: 4).fill()
+        }
+        bar.setFill()
+        let line = CGRect(x: rect.minX + 3, y: rect.minY + 5, width: 2.5, height: rect.height - 8)
+        UIBezierPath(roundedRect: line, cornerRadius: 1.25).fill()
+        context.saveGState()
+        // Core Text draws upward, and the page goes downward.
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        for (i, row) in rows(of: note, printed).enumerated() {
+            context.textPosition = CGPoint(x: rect.minX + printLeft, y: rect.minY + (CGFloat(i) + 0.76) * Rows.height)
+            CTLineDraw(row, context)
+        }
+        context.restoreGState()
+    }
+
+    static func drawDot(at center: CGPoint, open: Bool = false) {
+        let circle = UIBezierPath(arcCenter: center, radius: 8, startAngle: 0, endAngle: 2 * .pi, clockwise: true)
+        (open ? card : bar).setFill()
+        circle.fill()
+        bar.setStroke()
+        circle.lineWidth = 2
+        circle.stroke()
+    }
+
     static func draw(_ note: AINote, in rect: CGRect) {
+        if let printed = note.printed { return drawPrinted(note, printed, in: rect) }
         let box = UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: cornerRadius)
         card.setFill()
         box.fill()

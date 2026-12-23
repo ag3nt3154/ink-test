@@ -8,11 +8,6 @@ func check(_ ok: Bool, _ name: String) {
     if !ok { failures += 1 }
 }
 
-let size = CGSize(width: 200, height: 60)
-func placed(_ anchor: CGRect, _ obstacles: [CGRect]) -> CGRect {
-    CGRect(origin: NotePlacer.place(size: size, near: anchor, avoiding: obstacles), size: size)
-}
-
 // Model and effort choices
 let options = try JSONDecoder().decode(AIOptions.self, from: Data("""
 {"ok": true, "model": "opus", "effort": "medium",
@@ -100,7 +95,7 @@ let letter = PDFPlacement.rect(for: CGSize(width: 612, height: 792))
 check(letter.width == 1024 && letter.minY == 0 && PageGeometry.rect.contains(letter), "a Letter page has the full width")
 let slide = PDFPlacement.rect(for: CGSize(width: 960, height: 540))
 check(slide == CGRect(x: 0, y: 0, width: 1024, height: 576), "a slide is at the top")
-check(RuledPaper.lines(below: slide).count > 15 && RuledPaper.lines(below: slide).allSatisfy { $0 > 576 },
+check(RuledPaper.lines(PageGeometry.size, below: slide).count > 15 && RuledPaper.lines(PageGeometry.size, below: slide).allSatisfy { $0 > 576 },
       "there are lines below a slide")
 let tall = PDFPlacement.rect(for: CGSize(width: 100, height: 1000))
 check(tall.height == 1448 && abs(tall.midX - 512) < 0.01, "a tall page is in the center")
@@ -151,8 +146,8 @@ check(stack.current(in: screen(0)) == nil, "no page change if all pages are on t
 
 // Ruled paper
 check(abs(RuledPaper.spacing - 29.26) < 0.1, "lines are 6 mm apart on A4 paper")
-check(RuledPaper.lines.allSatisfy { $0 > 0 && $0 < PageGeometry.size.height }, "all lines are on the page")
-check(RuledPaper.lines.count > 30, "the page is full of lines")
+check(RuledPaper.lines().allSatisfy { $0 > 0 && $0 < PageGeometry.size.height }, "all lines are on the page")
+check(RuledPaper.lines().count > 30, "the page is full of lines")
 // Regression: at a zoom of 0.29, one point was 0.57 pixels and some lines were not on the screen.
 check([0.2, 0.29, 0.5, 1, 3].allSatisfy { RuledPaper.thickness(zoom: $0, pixelsPerPoint: 2) * $0 * 2 >= 1 },
       "a line is at least one pixel at each zoom")
@@ -195,31 +190,77 @@ check(MathText.pieces(of: "λόγος") == [Piece(text: "λόγος", style: .no
 check(MathText.pieces(of: "και") == [Piece(text: "και", style: .normal)], "a Greek word stays normal text")
 check(MathText.pieces(of: "").isEmpty, "an empty note")
 
-// Note placement
-let ink = CGRect(x: 100, y: 200, width: 400, height: 80)
-let near = placed(ink, [ink])
-check(!near.intersects(ink), "note does not cover the ink")
-check(near.insetBy(dx: -40, dy: -40).intersects(ink), "note is near the ink")
-check(near.minY >= ink.minY, "note is not above the ink when there is space below")
-
-let second = placed(ink, [ink, near])
-check(!second.intersects(ink) && !second.intersects(near), "second note covers nothing")
-
-let bottom = CGRect(x: 100, y: 1380, width: 800, height: 60)
-let raised = placed(bottom, [bottom])
-check(PageGeometry.rect.contains(raised) && !raised.intersects(bottom), "note at the page end stays on the page")
-
-let full = placed(ink, [PageGeometry.rect])
-check(PageGeometry.rect.contains(full), "note on a full page is still on the page")
-
-let print1 = (0..<20).map { CGRect(x: 100, y: 100 + $0 * 40, width: 824, height: 24) }
-let question = CGRect(x: 100, y: 180, width: 824, height: 24)
-func onPDF(_ text: [CGRect]) -> CGRect {
-    CGRect(origin: NotePlacer.place(size: size, near: question, avoiding: [ink], andText: text), size: size)
+// Answers on the lines
+let a4 = Rows(PageGeometry.size)
+let a6 = Rows(PageGeometry.smallSize)
+check(a4.count == RuledPaper.lines().count && abs(a4.top(1) - RuledPaper.lines()[0]) < 0.001, "a row ends at its line")
+check((18...24).contains(a6.count) && a6.top(a6.count) <= 724, "a small page has about 20 rows")
+/// A word that stands on the line of a row.
+func word(_ row: Int, x: CGFloat = 100) -> CGRect { CGRect(x: x, y: a4.top(row) + 8, width: 80, height: 20) }
+/// A word with a tail below the line, such as "g".
+func tail(_ row: Int) -> CGRect { CGRect(x: 200, y: a4.top(row) + 14, width: 20, height: 24) }
+check(a4.next(below: word(4).maxY) == 5 && a4.next(below: tail(4).maxY) == 5, "the next line, also below a tail")
+check(a4.next(below: 0) == 0, "the first line of an empty page")
+func flow(_ rows: Int, _ row: Int, _ items: [CGRect]) -> PrintFlow {
+    PrintFlow(rows: rows, at: row, on: PageGeometry.size, items: items)
 }
-check(!print1.contains { $0.intersects(onPDF(print1)) }, "a note does not cover the text of a PDF")
-let covered = onPDF([PageGeometry.rect])
-check(!covered.intersects(ink) && PageGeometry.rect.contains(covered), "on a full PDF page a note covers text, not ink")
+let calm = flow(3, 5, [word(4), word(8), word(9)])
+check(calm.pieces == [.init(page: 0, row: 5, count: 3)] && calm.moves.isEmpty && calm.pushed == 0,
+      "free lines are used first")
+let push = flow(4, 5, [word(4), tail(4), word(6), word(9)])
+check(push.moves[0] == nil && push.moves[1] == nil, "the question stays")
+check(push.pushed == 3 && push.moves[2]?.page == 0 && push.moves.count == 2
+      && abs((push.moves[2]?.dy ?? 0) - 3 * Rows.height) < 0.001, "the writing below moves by full lines")
+let end = a4.count - 1
+let spill = flow(4, 5, [word(4), word(5), word(end - 2), word(end, x: 300), tail(end)])
+check(spill.moves[1]?.page == 0 && spill.moves[2]?.page == 1 && spill.moves[3]?.page == 1 && spill.moves[4]?.page == 1,
+      "lines that do not fit go to the next page")
+check(abs(word(end - 2).minY + (spill.moves[2]?.dy ?? 0) - word(0).minY) < 0.001, "they start on its first line")
+let drawing = CGRect(x: 100, y: a4.top(end - 9), width: 300, height: 9 * Rows.height)
+let label = word(end - 7, x: 500)
+let art = flow(4, 5, [word(5), drawing, label])
+check(art.moves[1]?.page == 1 && art.moves[2] == .init(page: 1, dy: art.moves[1]?.dy ?? 0),
+      "a drawing and its label move together")
+let long = flow(10, end - 3, [word(end - 4), word(end - 3)])
+check(long.pieces == [.init(page: 0, row: end - 3, count: 4), .init(page: 1, row: 0, count: 6)],
+      "a long answer continues on the next page")
+check(long.moves[1]?.page == 1 && abs(word(end - 3).minY + (long.moves[1]?.dy ?? 0) - word(6).minY) < 0.001,
+      "the writing below it follows")
+check(flow(3, end, [word(end - 1)]).pieces == [.init(page: 1, row: 0, count: 3)], "a title is not alone at the page end")
+check(flow(3, end + 1, []).pieces == [.init(page: 1, row: 0, count: 3)], "an answer after the last line")
+check(flow(2 * a4.count, 0, []).pieces.count == 2, "a very long answer fills pages")
+var stays = true
+for rows in 1...60 {
+    for row in 0...a4.count {
+        let items = (0..<a4.count).map { word($0) } + [drawing, label]
+        let result = flow(rows, row, items)
+        stays = stays && result.pieces.reduce(0) { $0 + $1.count } == rows
+            && result.moves.allSatisfy { PageGeometry.rect.contains(items[$0.key].offsetBy(dx: 0, dy: $0.value.dy)) }
+    }
+}
+check(stays, "nothing leaves the page, and no line of an answer is lost")
+
+// Notebook windows
+var shelf = Library()
+let atlas = Document(name: "Atlas", isPDF: true, pages: [Page(pdfPage: 0), Page(pdfPage: 1)])
+shelf.add(atlas)
+let window = Document(name: "Window", pages: [Page(small: true)],
+                      window: WindowPlace(page: atlas.pages[1].id, area: .zero))
+shelf.add(window)
+check(shelf.listed.count == 2 && shelf.windows(of: atlas).map(\.id) == [window.id], "a window is not in the document list")
+check(shelf.windows(onPage: atlas.pages[0].id).isEmpty && shelf.windows(onPage: atlas.pages[1].id).count == 1,
+      "a window belongs to its page")
+shelf.open(window.id)
+check(!shelf.tabs.contains(window.id), "a window gets no tab")
+check(window.outline.window == window.window && window.outline.pages[0].small == true, "the backup knows the window")
+check(try Library(data: JSONEncoder().encode(shelf)) == shelf, "windows are the same after a restart")
+shelf.delete(atlas.id)
+check(shelf.documents.count == 1, "the windows of a deleted PDF are deleted too")
+check(Page().size == PageGeometry.size && Page(small: true).size.width == 512, "a window has small pages")
+let oldNote = try JSONDecoder().decode(AINote.self, from: Data("""
+{"id": "9D42B19C-D4F0-4A0D-80EE-ACB43966D2EF", "text": "old", "x": 1, "y": 2}
+""".utf8))
+check(oldNote.printed == nil, "an old note stays a card")
 
 // Picture scale
 let pageScale = PictureScale.best(for: PageGeometry.size)

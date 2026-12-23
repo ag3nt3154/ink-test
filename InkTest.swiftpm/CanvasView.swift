@@ -11,16 +11,15 @@ final class PaperView: UIView {
         super.init(frame: frame)
         backgroundColor = .white
         isUserInteractionEnabled = false
-        show(nil)
     }
 
     func show(_ sheet: PDFSheet?) {
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
         lines = []
         // One plain layer for each line stays sharp at each zoom and needs almost no memory.
-        for y in RuledPaper.lines(below: sheet?.rect) {
+        for y in RuledPaper.lines(bounds.size, below: sheet?.rect) {
             let line = CALayer()
-            line.frame = CGRect(x: 0, y: y, width: PageGeometry.size.width, height: 1)
+            line.frame = CGRect(x: 0, y: y, width: bounds.width, height: 1)
             line.backgroundColor = Self.lineColor.cgColor
             layer.addSublayer(line)
             lines.append(line)
@@ -145,14 +144,95 @@ final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
     }
 }
 
-/// Shows the AI notes. Touches between the notes go through to the ink.
+/// Shows the printed answers. It is below the ink, so the Pencil can write on an answer.
+final class PrintLayer: UIView {
+    private(set) var notes: [AINote] = []
+    private var sharpness: CGFloat = 2
+
+    func show(_ notes: [AINote]) {
+        let notes = notes.filter { $0.printed != nil }
+        guard notes != self.notes else { return }
+        self.notes = notes
+        subviews.forEach { $0.removeFromSuperview() }
+        for note in notes {
+            let view = PrintView(note: note)
+            view.contentScaleFactor = sharpness
+            addSubview(view)
+        }
+    }
+
+    /// A wide answer at the largest zoom needs much memory, so draw it only as sharp as necessary.
+    func zoomChanged(to zoom: CGFloat) {
+        let pixels = zoom * max(1, traitCollection.displayScale)
+        let new = [2, 3, 4, 6].first { $0 >= pixels } ?? 6
+        guard new != sharpness else { return }
+        sharpness = new
+        for view in subviews {
+            view.contentScaleFactor = new
+            view.setNeedsDisplay()
+        }
+    }
+
+    func note(at point: CGPoint) -> AINote? {
+        notes.first { $0.frame.insetBy(dx: -8, dy: 0).contains(point) }
+    }
+}
+
+private final class PrintView: UIView {
+    private let note: AINote
+
+    init(note: AINote) {
+        self.note = note
+        super.init(frame: note.frame)
+        isOpaque = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityLabel = "AI answer: \(note.fullText)"
+    }
+
+    required init?(coder: NSCoder) { fatalError("Not used") }
+
+    override func draw(_ rect: CGRect) { NoteStyle.draw(note, in: bounds) }
+}
+
+/// The dot of a notebook window.
+private final class DotView: UIView {
+    private let open: Bool
+    private let onTap: () -> Void
+
+    init(_ dot: PageDot, onTap: @escaping () -> Void) {
+        open = dot.open
+        self.onTap = onTap
+        super.init(frame: CGRect(x: dot.center.x - 18, y: dot.center.y - 18, width: 36, height: 36))
+        isOpaque = false
+        contentScaleFactor = 6
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = "Notebook window: \(dot.title)"
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
+    }
+
+    required init?(coder: NSCoder) { fatalError("Not used") }
+
+    override func draw(_ rect: CGRect) { NoteStyle.drawDot(at: CGPoint(x: bounds.midX, y: bounds.midY), open: open) }
+
+    @objc private func tap() { onTap() }
+}
+
+/// Shows the note cards and the dots of the windows. Touches between them go through to the ink.
 final class NotesLayer: UIView {
     var onMove: ((UUID, CGPoint) -> Void)?
     var onTap: ((UUID) -> Void)?
+    var onTapDot: ((UUID) -> Void)?
+
+    func showDots(_ dots: [PageDot]) {
+        subviews.filter { $0 is DotView }.forEach { $0.removeFromSuperview() }
+        for dot in dots { addSubview(DotView(dot) { [weak self] in self?.onTapDot?(dot.id) }) }
+    }
 
     func show(_ notes: [AINote]) {
-        subviews.forEach { $0.removeFromSuperview() }
-        for note in notes {
+        subviews.filter { $0 is NoteView }.forEach { $0.removeFromSuperview() }
+        for note in notes where note.printed == nil {
             let view = NoteView(note: note)
             view.onMove = { [weak self] in self?.onMove?(note.id, $0) }
             view.onTap = { [weak self] in self?.onTap?(note.id) }

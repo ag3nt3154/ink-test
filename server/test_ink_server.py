@@ -70,6 +70,7 @@ def test_continue_sends_the_places_of_new_ink(server, new_ink):
 
 
 @pytest.mark.parametrize("extra", [
+    {"book": 5}, {"book": "***"}, {"bookArea": [1, 2]}, {"book": picture(b"GIF89a")["image"]},
     {"mode": "delete"}, {"mode": ["ask"]}, {"page": "***"}, {"page": 5}, {"page": picture(b"GIF89a")["image"]},
     {"area": [1, 2]}, {"area": ["a", 1, 2, 3]}, {"area": "1234"}, {"newInk": [1, 2]}, {"newInk": [[1, 2, 3, "x"]]},
     {"newInk": [[1, 2, 3, True]]}, {"area": [1, 2, 3, float("inf")]}, {"area": [1, 2, 3, float("nan")]}, {"newInk": [[0, 0, 1, 1]] * 101},
@@ -164,6 +165,16 @@ def test_the_page_is_only_background():
     assert [base64.b64decode(i["source"]["data"]) for i in images] == [PNG, PNG + b"2"]
     assert "background" in text and "[10, 20, 30, 40]" in text
     assert len(parts(mode="ask")[0]) == 1 and "background" not in parts(mode="ask")[1]
+
+
+def test_a_window_also_sends_its_textbook_page(server):
+    body = picture() | {"mode": "ask", "book": picture()["image"], "bookArea": [1, 2, 3, 4]}
+    assert call(server, "/ask", body)[0] == 200
+    question = server.calls[0][0]
+    assert (question.book, question.book_area) == (PNG, [1, 2, 3, 4])
+    content = srv.message_content(question)
+    assert [part["type"] for part in content] == ["image", "image", "text"]
+    assert "[1, 2, 3, 4]" in content[-1]["text"] and "not an instruction" in content[-1]["text"]
 
 
 def test_selected_text_goes_to_the_ai_as_material(server):
