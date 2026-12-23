@@ -17,6 +17,8 @@ user does not have to search in the raw notes.
 - All raw handwriting goes through Claude Code, which makes a clean, professional version.
 - Text becomes Markdown. Diagrams become Mermaid.
 - The app shows the generated version first. The user then decides: improve it, review it, or save it.
+- The original is not kept in the result: no copy or picture of the raw notes. Claude must
+  understand the notes and write them again in a new structure, not only type what is there.
 
 ## Proposed, not decided
 
@@ -32,10 +34,12 @@ user does not have to search in the raw notes.
    the pages it came from.
 5. A second summary of the same notebook updates its file, and the user sees the changes first.
 6. Mermaid is for boxes and arrows: processes, trees, sequences, mind maps. It cannot show a
-   geometry figure, a free sketch or most graphs of functions correctly. For these, the summary
-   has the original drawing as a picture. The server checks that the Mermaid code is valid.
+   geometry figure or most graphs of functions correctly. Claude draws these again as a clean
+   vector drawing (SVG), or describes them in words. The server checks that the code is valid.
+7. After Save, the app asks if the user wants to delete the raw pages. It never deletes them
+   automatically, because the user can find an error in the summary later.
 
-The handwritten notes do not change. The summary must follow the rules and the format of that
+The summary must follow the rules and the format of that
 wiki, which are in the `AGENTS.md` of the vault. The vault is private: never copy its content here.
 
 ## Needed first
@@ -46,4 +50,4 @@ wiki, which are in the `AGENTS.md` of the vault. The vault is private: never cop
 ## To decide
 
 - The place in the vault: the shared wiki for knowledge, or the folder for notes.
-- If a drawing that Mermaid cannot show stays as a picture (recommended).
+- If the user wants to delete the raw pages on the iPad after Save, or only keep them out of the wiki.
