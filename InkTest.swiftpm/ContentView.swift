@@ -44,9 +44,16 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             // The system can stop the app at any time after it leaves the screen.
             if phase != .active { notebook.saveNow() }
-            if phase == .active { notebook.loadOptions() }
+            if phase == .active {
+                notebook.loadOptions()
+                notebook.backupSoon(after: 1)
+            }
+            if phase == .background { notebook.backupInBackground() }
         }
-        .task { notebook.loadOptions() }
+        .task {
+            notebook.loadOptions()
+            notebook.backupSoon(after: 1)
+        }
     }
 
     private var hasMessage: Binding<Bool> {
@@ -80,6 +87,7 @@ struct ContentView: View {
             }
             Menu("More", systemImage: "ellipsis.circle") {
                 Text(notebook.status)
+                Text(notebook.backupStatus)
                 if let model = notebook.lastModel { Text("Last answer: \(model)") }
                 Toggle("Finger draws", isOn: $fingerDraws)
                 Button("Export PDF", systemImage: "square.and.arrow.up") {
@@ -88,6 +96,10 @@ struct ContentView: View {
                 Button("PC connection", systemImage: "desktopcomputer") {
                     notebook.needsConnection = true
                 }
+                Button("Restore pages from PC", systemImage: "arrow.down.doc") {
+                    Task { await notebook.restore() }
+                }
+                .disabled(notebook.restoring)
                 Button("Delete page", systemImage: "trash", role: .destructive) {
                     confirmDelete = true
                 }

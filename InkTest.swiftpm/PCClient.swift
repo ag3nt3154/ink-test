@@ -52,8 +52,50 @@ struct PCClient {
             Question(image: png.base64EncodedString(), model: model, effort: effort)
         )
         let data = try await send("ask", body: body, timeout: 180)
+        return try decode(Reply.self, data)
+    }
+
+    // MARK: Backup
+
+    struct PageCopy: Decodable {
+        let page: Page
+        let ink: Data
+    }
+
+    private struct PageUpload: Encodable {
+        let page: Page
+        let ink: Data
+        let pdf: Data
+    }
+
+    private struct PageOrder: Encodable {
+        let pages: [UUID]
+        let deleted: [UUID]
+    }
+
+    private struct PageList: Decodable { let pages: [UUID] }
+
+    func backupPages() async throws -> [UUID] {
+        try decode(PageList.self, try await send("backup", body: nil, timeout: 15)).pages
+    }
+
+    func backupPage(_ id: UUID) async throws -> PageCopy {
+        try decode(PageCopy.self, try await send("backup/\(id.uuidString)", body: nil, timeout: 60))
+    }
+
+    func backUp(_ page: Page, ink: Data, pdf: Data) async throws {
+        let body = try JSONEncoder().encode(PageUpload(page: page, ink: ink, pdf: pdf))
+        _ = try await send("backup/\(page.id.uuidString)", body: body, timeout: 60)
+    }
+
+    func setBackupOrder(_ pages: [UUID], deleted: [UUID]) async throws {
+        let body = try JSONEncoder().encode(PageOrder(pages: pages, deleted: deleted))
+        _ = try await send("backup", body: body, timeout: 30)
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do {
-            return try JSONDecoder().decode(Reply.self, from: data)
+            return try JSONDecoder().decode(type, from: data)
         } catch {
             throw Failure.refused("The PC returned an answer that the app cannot read.")
         }

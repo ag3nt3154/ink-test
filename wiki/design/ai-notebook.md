@@ -30,8 +30,20 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
   not in the list, because they go into a command line. The short name `opus` selects the
   newest Opus that the installed Claude Code knows, so update it with `claude update`.
 - **Fixed page size of 1024 x 1448 points.** Coordinates stay valid on each screen size.
-- **Notes stay on the iPad.** The server does not store pictures. Pages that are sent do
-  go to Anthropic through Claude Code.
+- **Pages stay on the iPad, with a copy in a backup folder on the PC.** The user selects
+  the folder with `--backup`, and it must be outside this public repo. The server does not
+  store the pictures for Ask. Pages that are sent with Ask go to Anthropic through Claude Code.
+
+## Backup
+
+- The app sends a changed page 10 seconds after the last change, and tries again if the PC
+  is off. `BackupQueue` remembers the pages that are not sent yet.
+- The PC removes a page from its list only when the app says that the user deleted it. A new
+  install has one blank page, and this must not replace the old notebook.
+- The files of a deleted page stay in `pages/<id>/`. The PC also keeps up to 30 older
+  versions of each page: at most one in 10 minutes, and always one before a large erase.
+- Restore only adds pages that are not on the iPad. It never changes a page that is there.
+- `pdf/Page 001.pdf` and so on are readable copies in page order. The server replaces them.
 
 ## Limits
 
@@ -43,8 +55,10 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
 ## Required tests
 
 - Server: pairing code, bad input, size limit, AI failure, Claude Code answer parsing.
-- App logic: note placement, picture scale.
+- Server backup: page ids as file names, missing drive, failed writes, versions, page order.
+- App logic: note placement, picture scale, backup queue.
 - GitHub Mac: the app asks a demo server, shows the notes, and still has them after a restart.
+- GitHub Mac: a new install gets the page, its notes and its ink back from the backup.
 - By hand: Pencil feel, a real Claude Code answer, the iPad to PC connection.
 
 ## Results

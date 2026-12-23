@@ -22,6 +22,13 @@ enum PageRenderer {
         }
     }
 
+    static func pdf(drawing: PKDrawing, notes: [AINote]) -> Data {
+        UIGraphicsPDFRenderer(bounds: PageGeometry.rect).pdfData { context in
+            context.beginPage()
+            draw(drawing, notes, area: PageGeometry.rect, scale: 2)
+        }
+    }
+
     private static func draw(_ drawing: PKDrawing, _ notes: [AINote], area: CGRect, scale: Double) {
         // In dark mode PencilKit changes black ink to white, which is not visible on white paper.
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {

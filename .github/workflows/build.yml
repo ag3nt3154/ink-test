@@ -3,7 +3,7 @@ name: Build
 on:
   push:
     branches: [main, "feature/**"]
-    paths: ["InkTest.swiftpm/**", "tests/**", "server/ink_server.py", ".github/workflows/build.yml"]
+    paths: ["InkTest.swiftpm/**", "tests/**", "server/*.py", ".github/workflows/build.yml"]
   workflow_dispatch:
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
 
       - name: Test page logic
         run: |
-          swiftc PageGeometry.swift AIOptions.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
+          swiftc PageGeometry.swift AIOptions.swift BackupQueue.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
           "$RUNNER_TEMP/logic-tests"
 
       - name: Prepare
@@ -50,7 +50,7 @@ jobs:
         run: |
           OUT="$RUNNER_TEMP/out"
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -maxdepth 2 -name '*.app' | head -1)
-          python3 -u ../server/ink_server.py --demo --host 127.0.0.1 --code ci-code > "$OUT/server.log" 2>&1 &
+          python3 -u ../server/ink_server.py --demo --host 127.0.0.1 --code ci-code --backup "$RUNNER_TEMP/backup" > "$OUT/server.log" 2>&1 &
           xcrun simctl bootstatus "$UDID"
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-ask \
@@ -67,6 +67,34 @@ jobs:
           xcrun simctl launch "$UDID" "$BUNDLE_ID" -test-address 127.0.0.1:8765 -test-code ci-code
           sleep 8
           xcrun simctl io "$UDID" screenshot "$OUT/2-after-restart.png"
+
+      - name: Test the backup, then restore it in a new install
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          BACKUP="$RUNNER_TEMP/backup"
+          APP=$(find "$RUNNER_TEMP/sim/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
+          ID=$(jq -r '.[0].id' "$DATA/notebook.json")
+          for i in $(seq 20); do
+            test "$(jq '.notes | length' "$BACKUP/pages/$ID/page.json")" = 2 && break
+            sleep 2
+          done
+          test "$(jq '.notes | length' "$BACKUP/pages/$ID/page.json")" = 2
+          cmp "$DATA/ink-$ID.pkdrawing" "$BACKUP/pages/$ID/ink.pkdrawing" || echo "ink bytes differ"
+          cp "$BACKUP/pdf/Page 001.pdf" "$OUT/backup-page.pdf"
+          xcrun simctl uninstall "$UDID" "$BUNDLE_ID"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-restore \
+            -test-address 127.0.0.1:8765 -test-code ci-code
+          sleep 25
+          xcrun simctl io "$UDID" screenshot "$OUT/3-restored.png"
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
+          jq -c '[.[] | {id, notes: (.notes | length)}]' "$DATA/notebook.json"
+          test "$(jq -c '[.[].id]' "$DATA/notebook.json")" = "[\"$ID\"]"
+          test "$(jq '.[0].notes | length' "$DATA/notebook.json")" = 2
+          cmp "$DATA/ink-$ID.pkdrawing" "$BACKUP/pages/$ID/ink.pkdrawing" || echo "ink bytes differ"
+          test "$(jq -c .pages "$BACKUP/notebook.json" | tr -d ' ')" = "[\"$ID\"]"
+          cat "$BACKUP/notebook.json"
 
       - name: Build unsigned app file for iPad
         run: |

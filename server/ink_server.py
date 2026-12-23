@@ -19,9 +19,12 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from page_backup import Backup, BackupError, PageNotFound
+
 MAX_BODY = 14 * 1024 * 1024
 AI_TIMEOUT = 170  # Shorter than the app's 180 seconds, so that the app gets our error text.
 CODE_FILE = Path.home() / ".ink-server" / "code.txt"
+BACKUP_SETTING = CODE_FILE.with_name("backup.txt")
 CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # No letters that look the same.
 
 # The short names always select the newest version that this Claude Code knows.
@@ -148,7 +151,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.authorized():
             if self.path == "/health":
-                self.reply(200, {"ok": True, **self.server.options})
+                self.reply(200, {"ok": True, "backup": self.server.backup is not None,
+                                 **self.server.options})
+            elif self.is_backup():
+                self.answer_backup(None)
             else:
                 self.reply(404, {"error": "Unknown address."})
 
@@ -165,6 +171,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         if not self.authorized():
             return
+        if self.is_backup():
+            return self.answer_backup(body)
         if self.path != "/ask":
             return self.reply(404, {"error": "Unknown address."})
         try:
@@ -190,6 +198,41 @@ class Handler(BaseHTTPRequestHandler):
         print(f"Answered a {width} x {height} picture with {len(notes)} notes ({used}, {effort} effort)")
         self.reply(200, {"notes": notes, "model": used, "effort": effort})
 
+    def is_backup(self):
+        return self.path == "/backup" or self.path.startswith("/backup/")
+
+    def answer_backup(self, body):
+        """/backup is the page order, /backup/<id> is one page. No body means read."""
+        backup = self.server.backup
+        page_id = self.path.removeprefix("/backup").removeprefix("/")
+        if backup is None:
+            return self.reply(404, {"error": "The PC has no backup folder. Start the server with --backup."})
+        try:
+            if body is None and page_id:
+                page, ink = backup.load_page(page_id)
+                return self.reply(200, {"page": page, "ink": base64.b64encode(ink).decode()})
+            if body is None:
+                return self.reply(200, {"pages": backup.pages()})
+            data = json.loads(body)
+            if not page_id:
+                pages, deleted = data["pages"], data["deleted"]
+                if not isinstance(pages, list) or not isinstance(deleted, list):
+                    raise ValueError("not lists")
+                return self.reply(200, {"pages": backup.set_order(pages, deleted)})
+            page = data["page"]
+            ink, pdf = (base64.b64decode(data[k], validate=True) for k in ("ink", "pdf"))
+            if page["id"] != page_id or not pdf.startswith(b"%PDF"):
+                raise ValueError("wrong page")
+            backup.save_page(page_id, page, ink, pdf)
+            self.reply(200, {"ok": True})
+        except (ValueError, KeyError, TypeError):
+            self.reply(400, {"error": "The backup request is not correct."})
+        except PageNotFound as e:
+            self.reply(404, {"error": str(e)})
+        except BackupError as e:
+            print(f"Backup failed: {e}")
+            self.reply(400 if "page id" in str(e) else 500, {"error": str(e)})
+
     def authorized(self):
         sent = self.headers.get("Authorization", "").encode("utf-8", "replace")
         if hmac.compare_digest(sent, f"Bearer {self.server.code}".encode()):
@@ -209,10 +252,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(host, port, code, ai, options=None):
+def make_server(host, port, code, ai, options=None, backup=None):
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
-    httpd.options = options or make_options()
+    httpd.options, httpd.backup = options or make_options(), backup
     httpd.code, httpd.ai, httpd.ai_lock = code, ai, threading.Lock()
     return httpd
 
@@ -226,6 +269,15 @@ def load_code(path=CODE_FILE):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(code)
     return code
+
+
+def backup_folder(path, setting=BACKUP_SETTING):
+    """Remembers the folder, so that the user gives it only once."""
+    if path:
+        setting.parent.mkdir(parents=True, exist_ok=True)
+        setting.write_text(str(path), "utf-8")
+        return Path(path)
+    return Path(setting.read_text("utf-8").strip()) if setting.exists() else None
 
 
 def local_address():
@@ -246,13 +298,19 @@ def main():
     p.add_argument("--effort", default="medium", choices=[i for i, _ in EFFORTS], help="default effort")
     p.add_argument("--code", help="use this pairing code, not the saved one")
     p.add_argument("--demo", action="store_true", help="return sample notes and do not use Claude Code")
+    p.add_argument("--backup", help="folder for copies of the pages (the server remembers it)")
     args = p.parse_args()
     code = args.code or load_code()
     ai = demo_ai if args.demo else ask_claude_code
-    httpd = make_server(args.host, args.port, code, ai, make_options(args.model, args.effort))
+    folder = backup_folder(args.backup)
+    httpd = make_server(args.host, args.port, code, ai, make_options(args.model, args.effort),
+                        Backup(folder) if folder else None)
     print(f"Ink server is ready{' in DEMO mode' if args.demo else ''}. Type this into the iPad app:")
     print(f"  Address:      {local_address()}:{args.port}")
     print(f"  Pairing code: {code}")
+    print(f"  Backup:       {folder or 'off (add --backup <folder>)'}")
+    if folder and not folder.parent.exists():
+        print("  WARNING: the drive or the folder above it does not exist now.")
     print("Press Ctrl+C to stop.", flush=True)
     try:
         httpd.serve_forever()

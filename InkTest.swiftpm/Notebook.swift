@@ -21,7 +21,30 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         didSet { UserDefaults.standard.set(effort, forKey: "ai-effort") }
     }
     var connection = Connection.load() {
-        didSet { loadOptions() }
+        didSet {
+            loadOptions()
+            backupSoon(after: 1)
+        }
+    }
+
+    // Used by NotebookBackup.swift.
+    @Published var backupStatus = "No backup yet"
+    @Published var restoring = false
+    var backingUp = false
+    var backupTimer: Task<Void, Never>?
+    var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    var backupQueue = Notebook.savedQueue() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(backupQueue), forKey: "backup-queue") }
+    }
+
+    private static func savedQueue() -> BackupQueue {
+        UserDefaults.standard.data(forKey: "backup-queue")
+            .flatMap { try? JSONDecoder().decode(BackupQueue.self, from: $0) } ?? BackupQueue()
+    }
+
+    private func pageChanged(_ id: UUID) {
+        backupQueue.pageChanged(id)
+        backupSoon()
     }
 
     private let folder = URL.documentsDirectory
@@ -59,8 +82,10 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     }
 
     func addPage() {
-        pages.insert(Page(), at: index + 1)
+        let page = Page()
+        pages.insert(page, at: index + 1)
         savePages()
+        pageChanged(page.id)
         showPage(index + 1)
     }
 
@@ -75,7 +100,25 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         pages = rest
         savePages()
         try? FileManager.default.removeItem(at: inkURL(old.id))
+        backupQueue.pageDeleted(old.id)
+        backupSoon()
         showPage(index)
+    }
+
+    func addRestored(_ restored: [Page]) {
+        saveNow()
+        // A new install has one page with nothing on it.
+        let blank = pages.count == 1 && pages[0].notes.isEmpty && canvas.drawing.strokes.isEmpty
+        if blank {
+            backupQueue.pageDeleted(pages[0].id)
+            try? FileManager.default.removeItem(at: inkURL(pages[0].id))
+            pages = restored
+        } else {
+            pages += restored
+        }
+        savePages()
+        showPage(blank ? 0 : index)
+        backupSoon()
     }
 
     // MARK: Notes
@@ -92,6 +135,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     }
 
     private func notesChanged() {
+        pageChanged(pages[index].id)
         savePages()
         canvas.notesLayer.show(pages[index].notes)
     }
@@ -174,6 +218,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
             pages[i].notes.append(note)
             obstacles.append(note.frame)
         }
+        pageChanged(id)
         savePages()
         if i == index { canvas.notesLayer.show(pages[i].notes) }
     }
@@ -207,7 +252,11 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         guard pendingSave != nil else { return }
         pendingSave?.cancel()
         pendingSave = nil
-        write(canvas.drawing.dataRepresentation(), to: inkURL(pages[index].id))
+        let id = pages[index].id
+        let data = canvas.drawing.dataRepresentation()
+        // Opening a page can also cause a save. Do not back up a page that did not change.
+        if data != (try? Data(contentsOf: inkURL(id))) { pageChanged(id) }
+        write(data, to: inkURL(id))
     }
 
     private func savePages() {
@@ -218,17 +267,20 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         }
     }
 
-    private func write(_ data: Data, to url: URL) {
+    @discardableResult
+    func write(_ data: Data, to url: URL) -> Bool {
         do {
             try data.write(to: url, options: .atomic)
             status = "Saved"
+            return true
         } catch {
             status = "Not saved"
             message = "The app could not save: \(error.localizedDescription)"
+            return false
         }
     }
 
-    private func inkURL(_ id: UUID) -> URL {
+    func inkURL(_ id: UUID) -> URL {
         folder.appending(path: "ink-\(id.uuidString).pkdrawing")
     }
 
@@ -256,7 +308,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         }.map { Page(id: $0) }
     }
 
-    private func loadInk(_ id: UUID) -> PKDrawing {
+    func loadInk(_ id: UUID) -> PKDrawing {
         let url = inkURL(id)
         guard FileManager.default.fileExists(atPath: url.path) else { return PKDrawing() }
         do {
@@ -279,6 +331,12 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 extension Notebook {
     /// The GitHub Mac has no Pencil, so the automatic test adds ink and asks from here.
     private func runTestArguments() {
+        if ProcessInfo.processInfo.arguments.contains("--sample-restore") {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                await restore()
+            }
+        }
         guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
         let strokes = [150.0, 400.0, 1000.0].map { top in
             let points = (0..<120).map { i in

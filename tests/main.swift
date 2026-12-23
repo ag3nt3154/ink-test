@@ -1,4 +1,4 @@
-// Runs on the GitHub Mac with PageGeometry.swift and AIOptions.swift. See build.yml.
+// Runs on the GitHub Mac with PageGeometry.swift, AIOptions.swift and BackupQueue.swift. See build.yml.
 import CoreGraphics
 import Foundation
 
@@ -22,6 +22,26 @@ let options = try JSONDecoder().decode(AIOptions.self, from: Data("""
 check(options.model(for: "haiku").name == "Haiku", "the saved model is used")
 check(options.model(for: nil).id == "opus", "no saved model gives the PC default")
 check(options.effort(for: "gone").id == "medium", "an effort that the PC does not offer gives the default")
+
+// Backup queue
+let (one, two, three) = (UUID(), UUID(), UUID())
+var queue = BackupQueue()
+check(queue.uploads(local: [one, two], known: [one]) == [two], "a page that the PC does not know is sent")
+queue.pageChanged(one)
+check(queue.uploads(local: [one, two], known: [one, two]) == [one], "a changed page is sent")
+let revision = queue.changed[one]
+queue.pageChanged(one)
+queue.uploaded(one, revision: revision)
+check(queue.changed[one] != nil, "a page that changed during the upload is sent again")
+queue.uploaded(one, revision: queue.changed[one])
+check(queue.isEmpty, "an uploaded page leaves the queue")
+queue.pageChanged(three)
+queue.pageDeleted(three)
+check(queue.changed[three] == nil && queue.deleted == [three], "a deleted page is not sent")
+let saved = try JSONDecoder().decode(BackupQueue.self, from: JSONEncoder().encode(queue))
+check(saved == queue, "the queue is the same after a restart")
+queue.sentDeleted([three])
+check(queue.isEmpty, "a sent deletion leaves the queue")
 
 // Note placement
 let ink = CGRect(x: 100, y: 200, width: 400, height: 80)

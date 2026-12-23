@@ -6,6 +6,7 @@ It is not for the App Store. Design: `wiki/design/ai-notebook.md`.
 
 - `InkTest.swiftpm/` is the full app. It opens in Swift Playground on the iPad.
 - `server/ink_server.py` runs on the PC. It uses only standard Python.
+- `server/page_backup.py` keeps a copy of the pages in a folder outside the repo.
 - `tests/main.swift` tests the page logic on the Mac runner.
 - Development is on Windows, so Swift cannot be compiled locally. GitHub Actions
   (`.github/workflows/build.yml`) compiles the app on a Mac runner.
@@ -14,7 +15,8 @@ It is not for the App Store. Design: `wiki/design/ai-notebook.md`.
 
 ## Commands
 
-- Start the server: `python server/ink_server.py` (`--demo` for sample answers)
+- Start the server: `python server/ink_server.py` (`--demo` for sample answers,
+  `--backup <folder>` once to set the backup folder)
 - Test the server: `cd server && conda run -n vibecode python -m pytest -q`
 - Start a build: `gh workflow run build.yml`
 - Read errors: `gh run view <id> --log-failed`
