@@ -29,8 +29,12 @@ enum NoteStyle {
 
     /// The LaTeX font. Math symbols that it does not have come from its partner font.
     static let font: UIFont = {
+        // An app playground has no Bundle.module. Its files are in the main bundle or in one inside it.
+        let inner = Bundle.main.urls(forResourcesWithExtension: "bundle", subdirectory: nil) ?? []
+        let bundles = [Bundle.main] + inner.compactMap { Bundle(url: $0) }
         for name in ["cmunrm", "latinmodern-math"] {
-            if let url = Bundle.module.url(forResource: name, withExtension: "otf") {
+            let urls = bundles.compactMap { $0.url(forResource: name, withExtension: "otf") }
+            if let url = urls.first {
                 CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             }
         }
