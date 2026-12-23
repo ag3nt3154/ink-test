@@ -17,7 +17,7 @@ It is not for the App Store. Design: `wiki/design/ai-notebook.md`.
 
 - Start the server: `python server/ink_server.py` (`--demo` for sample answers,
   `--backup <folder>` once to set the backup folder)
-- Test the server: `cd server && conda run -n vibecode python -m pytest -q`
+- Test the server: `cd server && conda run -n vibecode python -m pytest -q -n 6`
 - Start a build: `gh workflow run build.yml`
 - Read errors: `gh run view <id> --log-failed`
 - Get screenshots and the unsigned app file: `gh run download <id> -n InkTest -D out`

@@ -150,9 +150,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         let old = pages[index]
         library.document.pages.remove(at: index)
         documentChanged(library.current)
-        // A document has at least one page, so the last page is replaced by a new one.
-        if !pages.contains(where: { $0.id == old.id }), pages.count == 1 { pageChanged(pages[0].id) }
-        forget(old)
+        forget([old])
         saveLibrary()
         showCurrentPage()
     }
@@ -162,9 +160,14 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         pendingSave = nil
     }
 
-    private func forget(_ page: Page) {
-        try? FileManager.default.removeItem(at: inkURL(page.id))
-        backupQueue.pageDeleted(page.id)
+    private func forget(_ pages: [Page]) {
+        // Each change of the queue is saved, so change it only once.
+        var queue = backupQueue
+        for page in pages {
+            try? FileManager.default.removeItem(at: inkURL(page.id))
+            queue.pageDeleted(page.id)
+        }
+        backupQueue = queue
         backupSoon()
     }
 
@@ -211,9 +214,10 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
             cancelPicking()
             dropPendingSave()
         }
+        let written = pagesWithContent(document)
         library.delete(id)
         openPDFs[id] = nil
-        document.pages.forEach(forget)
+        forget(written)
         try? FileManager.default.removeItem(at: pdfURL(id))
         documentQueue.pageDeleted(id)
         saveLibrary()

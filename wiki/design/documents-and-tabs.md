@@ -27,7 +27,25 @@ and write notes about it. See also [AI notebook design](ai-notebook.md).
 - The user can write on PDF pages. Ask sends the PDF page and the ink.
 - Each open document is a tab, and each tab remembers its page.
 - The backup must include the documents and the PDF files, and Restore must return them.
-- Merge the backup before this step, because this step changes how pages are stored.
+
+Details of the build (2026-12-23):
+
+- `library.json` holds the documents, the open tabs and the last page of each document. The
+  app reads `notebook.json` of version 0.7 one time and leaves it as a copy.
+- **A PDF page is fitted at the top of our fixed page.** Ink positions, selection and note
+  placement stay the same. A wide slide leaves space with lines below it.
+- `PDFTiles` (a `CATiledLayer`) draws only the visible part of a PDF page, because one sharp
+  picture at full zoom needs about 200 MB.
+- **Only PDF pages with ink or notes have files and a backup.** A textbook can have 800 pages.
+  The PC gets the PDF file one time.
+- AI notes avoid the printed text (`PDFSheet.textLines`), then cover text if there is no other
+  space. They cover ink only on a full page.
+- Ask and Explain work on printed text with no ink. Continue needs ink.
+- "New page" in a PDF adds a page with lines after the open page. PDF pages cannot be deleted.
+- The tab strip shows only with two or more tabs, to save space. A tap on the page number
+  goes to a page.
+- Backup folder: `documents/<id>/document.json` and `source.pdf`, and readable copies in
+  `pdf/<name>/Page 001.pdf`. Pages that are in no document come back as "Restored pages".
 
 ## Step C: side by side and pasted pictures
 
@@ -48,6 +66,6 @@ and write notes about it. See also [AI notebook design](ai-notebook.md).
 
 ## Required tests
 
-- Page logic: line positions, stroke selection, and later the change from pages to documents.
-- GitHub Mac: menu screenshot, copy, paste and undo, and later PDF import, tabs and restore.
+- Page logic: line positions, stroke selection, the change from pages to documents, and tabs.
+- GitHub Mac: menu screenshot, copy, paste and undo, PDF import, tabs, export and restore.
 - By hand: circle with the Pencil, the menu, paste, and import from Google Drive.
