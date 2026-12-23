@@ -29,10 +29,20 @@ struct PCClient {
         let model: String?
     }
 
-    private struct Question: Encodable {
-        let image: String
-        let model: String?
-        let effort: String?
+    enum Mode: String, Encodable {
+        case ask, explain, `continue`
+    }
+
+    struct Question: Encodable {
+        let mode: Mode
+        let image: Data
+        /// The full page, and the place of `image` on it.
+        var page: Data?
+        var area: [Double]?
+        /// Places of new ink in `image`. Nil if the page had no answer before.
+        var newInk: [[Double]]?
+        var model: String?
+        var effort: String?
     }
 
     private struct ServerError: Decodable { let error: String }
@@ -47,10 +57,8 @@ struct PCClient {
         return try? JSONDecoder().decode(AIOptions.self, from: data)
     }
 
-    func ask(png: Data, model: String?, effort: String?) async throws -> Reply {
-        let body = try JSONEncoder().encode(
-            Question(image: png.base64EncodedString(), model: model, effort: effort)
-        )
+    func ask(_ question: Question) async throws -> Reply {
+        let body = try JSONEncoder().encode(question)
         let data = try await send("ask", body: body, timeout: 180)
         return try decode(Reply.self, data)
     }

@@ -15,6 +15,8 @@ struct Page: Codable, Identifiable, Equatable {
     var id = UUID()
     var created = Date()
     var notes: [AINote] = []
+    /// When the user sent the last Continue that got an answer. Newer ink is new for the next one.
+    var answered: Date?
 }
 
 /// One drawing method for the screen, the PDF and the picture for Claude.

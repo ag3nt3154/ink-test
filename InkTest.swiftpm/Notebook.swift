@@ -162,7 +162,8 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         picking = true
         canvas.pickArea([
             .init(title: "Copy", icon: "doc.on.doc") { [weak self] in self?.copy($0) },
-            .init(title: "Send to AI", icon: "sparkles") { [weak self] in self?.ask(area: $0) }
+            .init(title: "Ask", icon: "sparkles") { [weak self] in self?.ask(.ask, area: $0) },
+            .init(title: "Explain", icon: "lightbulb") { [weak self] in self?.ask(.explain, area: $0) }
         ]) { [weak self] in
             self?.picking = false
         }
@@ -173,7 +174,8 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         canvas.cancelPicking()
     }
 
-    func ask(area: CGRect? = nil) {
+    /// The page is the memory of the AI, so each request also shows the full page.
+    func ask(_ mode: PCClient.Mode, area: CGRect? = nil) {
         guard ready() else { return }
         let page = pages[index]
         let area = (area ?? PageGeometry.rect).insetBy(dx: -12, dy: -12)
@@ -183,15 +185,37 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
             return
         }
         let scale = PictureScale.best(for: area.size)
-        let png = PageRenderer.png(drawing: canvas.drawing, notes: page.notes, area: area, scale: scale)
+        func picture(_ area: CGRect, _ scale: Double) -> Data {
+            PageRenderer.png(drawing: canvas.drawing, notes: page.notes, area: area, scale: scale)
+        }
+        func box(_ rect: CGRect, _ scale: Double) -> [Double] {
+            [rect.minX, rect.minY, rect.maxX, rect.maxY].map { $0 * scale }
+        }
+        var question = PCClient.Question(mode: mode, image: picture(area, scale))
+        if area != PageGeometry.rect {
+            let pageScale = PictureScale.best(for: PageGeometry.size)
+            question.page = picture(PageGeometry.rect, pageScale)
+            question.area = box(area, pageScale)
+        }
+        if mode == .continue, let answered = page.answered {
+            let new = canvas.drawing.strokes.filter { $0.path.creationDate > answered }.map(\.renderBounds)
+            let boxes = InkGroups.boxes(of: new)
+            let all = new.reduce(CGRect.null) { $0.union($1) }
+            question.newInk = (boxes.count > 100 ? [all] : boxes).map { box($0, scale) }
+        }
+        let sent = Date()
         let client = connection.client
-        let model = options?.model(for: self.model).id
-        let effort = options?.effort(for: self.effort).id
+        question.model = options?.model(for: model).id
+        question.effort = options?.effort(for: effort).id
         asking = true
-        Task {
+        Task { [question] in
             defer { asking = false }
             do {
-                let reply = try await client.ask(png: png, model: model, effort: effort)
+                let reply = try await client.ask(question)
+                // Explain or Ask looks at one area only, so other new ink still waits for Continue.
+                if mode == .continue, let i = pages.firstIndex(where: { $0.id == page.id }) {
+                    pages[i].answered = sent
+                }
                 lastModel = reply.model
                 add(reply.notes, to: page.id, area: area, scale: scale)
             } catch {
@@ -374,25 +398,27 @@ extension Notebook {
         }
         if ProcessInfo.processInfo.arguments.contains("--sample-select") { sampleSelect() }
         guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
-        let strokes = [150.0, 400.0, 1000.0].map { top in
-            let points = (0..<120).map { i in
-                PKStrokePoint(
-                    location: CGPoint(x: 100 + Double(i) * 4, y: top + 30 * sin(Double(i) / 4)),
-                    timeOffset: Double(i) / 120, size: CGSize(width: 5, height: 5),
-                    opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2
-                )
-            }
-            return PKStroke(
-                ink: PKInk(.pen, color: .black),
-                path: PKStrokePath(controlPoints: points, creationDate: Date())
-            )
-        }
+        let strokes = [150.0, 400.0, 1000.0].map(sampleStroke)
         canvas.drawing = PKDrawing(strokes: strokes)
         canvasViewDrawingDidChange(canvas)
         Task {
             try? await Task.sleep(for: .seconds(2))
-            ask()
+            ask(.continue)
         }
+    }
+
+    private func sampleStroke(top: Double) -> PKStroke {
+        let points = (0..<120).map { i in
+            PKStrokePoint(
+                location: CGPoint(x: 100 + Double(i) * 4, y: top + 30 * sin(Double(i) / 4)),
+                timeOffset: Double(i) / 120, size: CGSize(width: 5, height: 5),
+                opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2
+            )
+        }
+        return PKStroke(
+            ink: PKInk(.pen, color: .black),
+            path: PKStrokePath(controlPoints: points, creationDate: Date())
+        )
     }
 
     /// Shows the menu for a screenshot, then copies, pastes and undoes, and writes the results.
@@ -415,7 +441,20 @@ extension Notebook {
             let result = counts.map(String.init).joined(separator: " ") + (picture > 1000 ? " picture" : "")
                 + (canvas.menuIsOpen ? " menu still open" : "")
             write(Data(result.utf8), to: .documentsDirectory.appending(path: "select-test.txt"))
+
+            // Explain an area, continue with no new ink, then continue with one new line.
+            ask(.explain, area: area)
+            await waitForAnswer()
+            ask(.continue)
+            await waitForAnswer()
+            canvas.drawing.strokes.append(sampleStroke(top: 1200))
+            ask(.continue)
+            await waitForAnswer()
         }
+    }
+
+    private func waitForAnswer() async {
+        while asking { try? await Task.sleep(for: .milliseconds(200)) }
     }
 }
 #endif

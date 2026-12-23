@@ -61,7 +61,7 @@ jobs:
           ls -l "$DATA"
           cp "$DATA/notebook.json" "$OUT/"
           test "$(jq '.[0].notes | length' "$DATA/notebook.json")" = 2
-          grep -q "demo-sonnet, high effort" "$OUT/server.log"
+          grep -q "continue: 1588 x 2245 picture, 2 notes (demo-sonnet, high effort)" "$OUT/server.log"
           ls "$DATA"/ink-*.pkdrawing
           xcrun simctl terminate "$UDID" "$BUNDLE_ID"
           xcrun simctl launch "$UDID" "$BUNDLE_ID" -test-address 127.0.0.1:8765 -test-code ci-code
@@ -100,7 +100,8 @@ jobs:
         run: |
           OUT="$RUNNER_TEMP/out"
           xcrun simctl terminate "$UDID" "$BUNDLE_ID"
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-select
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-select \
+            -test-address 127.0.0.1:8765 -test-code ci-code
           sleep 9
           xcrun simctl io "$UDID" screenshot "$OUT/4-menu.png"
           sleep 6
@@ -109,6 +110,10 @@ jobs:
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
           cat "$DATA/select-test.txt"
           test "$(cat "$DATA/select-test.txt")" = "3 4 3 picture"
+          cat "$OUT/server.log"
+          grep -q "explain: .* picture and the page, 2 notes" "$OUT/server.log"
+          grep -q "continue: .* picture, 0 places with new ink" "$OUT/server.log"
+          grep -q "continue: .* picture, 1 places with new ink" "$OUT/server.log"
 
       - name: Build unsigned app file for iPad
         run: |

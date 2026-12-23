@@ -84,7 +84,7 @@ struct ContentView: View {
             } else {
                 if let options = notebook.options { modelMenu(options) }
                 Button("Select", systemImage: "lasso") { notebook.pickArea() }
-                Button("Ask") { notebook.ask() }
+                Button("Continue") { notebook.ask(.continue) }
             }
             Menu("More", systemImage: "ellipsis.circle") {
                 Text(notebook.status)

@@ -61,6 +61,15 @@ check(middle.midX == 512 && middle.midY == 700, "pasted ink is in the center")
 let corner = Selection.offset(of: copied, toCenter: CGPoint(x: 1020, y: 1445))
 check(PageGeometry.rect.contains(copied.offsetBy(dx: corner.dx, dy: corner.dy)), "pasted ink stays on the page")
 
+// New ink
+let letters = (0..<5).map { CGRect(x: 100 + $0 * 40, y: 100, width: 30, height: 40) }
+let far = CGRect(x: 100, y: 600, width: 30, height: 40)
+check(InkGroups.boxes(of: letters + [far]) == [CGRect(x: 100, y: 100, width: 190, height: 40), far],
+      "a line of letters is one box")
+check(InkGroups.boxes(of: [letters[0], letters[4], letters[2], letters[1], letters[3]]).count == 1,
+      "the order of the strokes is not important")
+check(InkGroups.boxes(of: []).isEmpty, "no ink gives no boxes")
+
 // Note placement
 let ink = CGRect(x: 100, y: 200, width: 400, height: 80)
 let near = placed(ink, [ink])

@@ -31,6 +31,22 @@ enum Selection {
     }
 }
 
+enum InkGroups {
+    /// Joins strokes that are near each other, so that a line of writing becomes one box.
+    static func boxes(of strokes: [CGRect], gap: CGFloat = 30) -> [CGRect] {
+        var boxes: [CGRect] = []
+        for stroke in strokes {
+            var box = stroke
+            // The larger box can touch more boxes, so look again after each join.
+            while let i = boxes.firstIndex(where: { $0.insetBy(dx: -gap, dy: -gap).intersects(box) }) {
+                box = box.union(boxes.remove(at: i))
+            }
+            boxes.append(box)
+        }
+        return boxes
+    }
+}
+
 enum PictureScale {
     // Limits for Claude pictures. A larger picture is made smaller before Claude sees it,
     // and then the returned positions would not match the picture that we sent.
