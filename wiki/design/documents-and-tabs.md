@@ -41,8 +41,9 @@ and write notes about it. See also [AI notebook design](ai-notebook.md).
 - A small pen toolbar with only the tools and colors that the user needs. The Apple tool
   picker has too many options and takes too much space. Discuss the tools with the user first.
 - A sidebar with a list of all AI notes, which the user can open and close. The user can
-  search the notes, select one or more and delete them. Open points: this notebook or all
-  documents, and if a tap on a note goes to its page. Build it after documents exist (step B).
+  search the notes, select one or more and delete them. It shows only the open notebook
+  (decided by the user). Build it after documents exist (step B). Proposed, not decided: a
+  tap on a note goes to its page.
 - LaTeX layout in AI notes, such as stacked fractions. The notes have only the LaTeX font now.
 
 ## Required tests
