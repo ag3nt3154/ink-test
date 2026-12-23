@@ -56,7 +56,7 @@ built in version 0.9, and they work on the iPad (user, 2026-12-23).
   user selected the content: one pencil in black, blue and red with one width, one eraser,
   undo and redo, in a thin bar. The user can move the bar to a side and close it.
   `Pencil.ink` is the PencilKit "pencil" ink. After the iPad test, the user wanted it a little
-  thicker and darker, so it has 1.5 times the normal width, and a darker blue and red. A double tap on the Pencil changes to the eraser.
+  thicker and darker, so it has 1.5 times the normal width, and a darker blue and red. The user accepted this. A double tap on the Pencil changes to the eraser.
 - **All pages are in one scroll view** (`PagesView`), so the user scrolls to the next page.
   The page at the center of the screen, or the page that the user writes on, is the open page.
 - **Zoom out** until about three pages are on the screen (`PageStack.minimumZoom`).
@@ -69,6 +69,7 @@ built in version 0.9, and they work on the iPad (user, 2026-12-23).
   and a tap selects one line. A finger still scrolls. The menu has Copy (text, not a picture)
   and Explain, which also sends the exact text to Claude. A scanned page has no text, so the
   app tells the user to use the circle tool. The parts are `TextSelector` and `PDFSheet.text`.
+  It works on the iPad (user, 2026-12-23).
 
 How the pages work:
 
@@ -93,7 +94,8 @@ a window above the textbook can be moved, so it does not block the text.
 ## New AI notes
 
 The user decided this on 2026-12-23 and asked to build it on its own branch
-(`feature/new-ai-notes`, version 0.10). The iPad test is still necessary.
+(`feature/new-ai-notes`, version 0.10). The iPad test is still necessary. The reason: the user
+wants to see the whole conversation in the notebook, but nothing must block the text of a textbook.
 
 **In a notebook, an answer is printed on the lines** (`NotebookPrint`, `PrintFlow`).
 
@@ -129,7 +131,7 @@ The user refused one fixed panel together with the sidebar, and numbered marks.
 
 ## Later
 
-- Follow-up on a note, quiz, review schedule.
+- Quiz and review schedule. For the order of all work, see [Order of the next work](../todo/next-work.md).
 - A sidebar with a list of all AI notes, which the user can open and close. The user can
   search the notes, select one or more and delete them. It shows only the open notebook
   (decided by the user). Build it after documents exist (step B). Proposed, not decided: a

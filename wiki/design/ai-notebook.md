@@ -1,7 +1,7 @@
 ---
 title: AI notebook design
 description: iPad PencilKit notebook that sends a page picture to a PC server, where Claude Code answers with typed notes on a separate layer
-tags: [PencilKit, InkCanvasView, NotePlacer, ink_server.py, claude-code, structured-output, pairing-code, local-network]
+tags: [PencilKit, PagesView, PrintFlow, ink_server.py, claude-code, structured-output, pairing-code, local-network]
 updated: 2026-12-23
 ---
 # AI notebook design
@@ -14,7 +14,9 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
 2. The app sends a PNG picture to `server/ink_server.py` on the PC.
 3. The server gives the picture to Claude Code and returns `{"notes": [{"text", "box"}]}`.
    `box` is `[x1, y1, x2, y2]` in picture pixels, around the ink that the note answers.
-4. The app puts each note in the nearest empty space.
+4. The app prints each note on the lines below the question, or opens a notebook window on a PDF
+   page. See [the new AI notes](documents-and-tabs.md). Until version 0.9, notes were cards in the
+   nearest empty space.
 
 ## Decisions
 
@@ -60,7 +62,7 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
 
 - Server: pairing code, bad input, size limit, AI failure, Claude Code answer parsing.
 - Server backup: page ids as file names, missing drive, failed writes, versions, page order.
-- App logic: note placement, picture scale, backup queue.
+- App logic: printed answers and moved writing, picture scale, backup queue.
 - GitHub Mac: the app asks a demo server, shows the notes, and still has them after a restart.
 - GitHub Mac: a new install gets the page, its notes and its ink back from the backup.
 - By hand: Pencil feel, a real Claude Code answer, the iPad to PC connection.
@@ -75,5 +77,4 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
 - 2026-12-22: the user asked from the real iPad over Wi-Fi and got a reply. The server
   received one circled area (924 x 540).
 - The iPad gets the code with the Working Copy app (pull, then run in Swift Playground).
-- Not checked yet: a pull while the project exists in Swift Playground, a full page from
-  the iPad, moving and editing notes, more than one page, and PDF export.
+- 2026-12-23: the user tested versions up to 0.9 on the iPad, with pulls from Working Copy.

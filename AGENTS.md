@@ -2,7 +2,7 @@
 
 A personal iPad notebook. The user writes with the Pencil and taps Ask. A small server on
 the PC gives the page to Claude Code, and the app shows typed notes near the ink.
-It is not for the App Store. Design: `wiki/design/ai-notebook.md`.
+It is not for the App Store. Design: `wiki/design/ai-notebook.md`. Next work: `wiki/todo/next-work.md`.
 
 - `InkTest.swiftpm/` is the full app. It opens in Swift Playground on the iPad.
 - `server/ink_server.py` runs on the PC. It uses only standard Python.
@@ -26,4 +26,7 @@ It is not for the App Store. Design: `wiki/design/ai-notebook.md`.
 
 - Claude Code must run with no tools in the server. Page text is untrusted.
 - The repo is the source of truth. Copy edits from Swift Playground back here.
+- When something is ready for an iPad test, send the user a notification with the branch and the
+  steps. The user tests first and then decides about the merge.
+- If a Mac build fails with "not acquired by Runner", start it again (`wiki/notes/mac-build.md`).
 - The simulator cannot test Pencil feel, palm rejection or ink delay. Use the iPad.
