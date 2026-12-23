@@ -135,7 +135,9 @@ jobs:
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
           for i in $(seq 15); do test -f "$DATA/pdf-test.txt" && break; sleep 2; done
           cat "$DATA/pdf-test.txt"
-          test "$(cat "$DATA/pdf-test.txt")" = "pages 3, tabs 2, notes 2, 10 lines free, notebook page 1, book page 2, ink files 100, export 3, with text"
+          cp "$DATA"/document-*.pdf "$OUT/sample-book.pdf"
+          cp "$DATA/../tmp/Sample book.pdf" "$OUT/export.pdf"
+          test "$(cat "$DATA/pdf-test.txt")" = "pages 3, tabs 2, notes 2, 10 lines free, notebook page 1, book page 2, ink files 100, export 3, with text, with text, with text, with note"
           xcrun simctl io "$UDID" screenshot "$OUT/8-slide.png"
           BOOK=$(jq -r '.documents[1].id' "$DATA/library.json")
           PAGE=$(jq -r '.documents[1].pages[0].id' "$DATA/library.json")

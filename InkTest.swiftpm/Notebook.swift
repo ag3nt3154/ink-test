@@ -470,7 +470,7 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         let document = library.document
         let url = FileManager.default.temporaryDirectory.appending(path: "\(document.fileName).pdf")
         let written = Set(pagesWithContent(document).map(\.id))
-        let done = PageRenderer.write(document, source: pdf(of: document.id), to: url) { page in
+        let done = PageRenderer.write(document, source: pdfURL(document.id), to: url) { page in
             written.contains(page.id) ? content(of: page) : nil
         }
         if !done { message = "The PDF export failed." }
@@ -693,18 +693,20 @@ extension Notebook {
             results.append("ink files \(files.joined())")
             let export = exportPDF().flatMap { PDFDocument(url: $0) }
             results.append("export \(export?.pageCount ?? 0)")
-            results.append(export?.page(at: 1)?.string?.contains("Slide") == true ? "with text" : "no text")
+            for (i, text) in ["Derivatives", "Slide", "Turned"].enumerated() {
+                results.append(export?.page(at: i)?.string?.contains(text) == true ? "with text" : "no text")
+            }
+            results.append(export?.page(at: 0)?.string?.contains("Demo note") == true ? "with note" : "no note")
             write(Data(results.joined(separator: ", ").utf8), to: .documentsDirectory.appending(path: "pdf-test.txt"))
         }
     }
 
     /// A page of text, a wide slide, and a page that is turned by 90 degrees.
     private func makeSamplePDF(_ url: URL) -> Bool {
-        let result = PDFDocument()
         let sizes = [CGSize(width: 612, height: 792), CGSize(width: 960, height: 540), CGSize(width: 792, height: 612)]
-        for (i, size) in sizes.enumerated() {
-            let data = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { context in
-                context.beginPage()
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: sizes[0])).pdfData { context in
+            for (i, size) in sizes.enumerated() {
+                context.beginPage(withBounds: CGRect(origin: .zero, size: size), pageInfo: [:])
                 let title = ["1 Derivatives", "Slide: the chain rule", "Turned page"][i]
                 title.draw(at: CGPoint(x: 72, y: 48), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 24)])
                 for line in 0..<(i == 1 ? 4 : 9) {
@@ -713,10 +715,9 @@ extension Notebook {
                     )
                 }
             }
-            guard let page = PDFDocument(data: data)?.page(at: 0)?.copy() as? PDFPage else { return false }
-            if i == 2 { page.rotation = 90 }
-            result.insert(page, at: i)
         }
+        guard let result = PDFDocument(data: data) else { return false }
+        result.page(at: 2)?.rotation = 90
         return result.write(to: url)
     }
 

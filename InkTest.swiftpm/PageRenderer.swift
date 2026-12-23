@@ -42,17 +42,24 @@ enum PageRenderer {
 
     /// Puts pages together. `content` returns nil for a PDF page that the user did not change:
     /// such a page is copied from the source, so that a long textbook is fast and keeps its text.
-    static func write(_ document: Document, source: PDFDocument?, to url: URL, content: (Page) -> PageContent?) -> Bool {
+    static func write(_ document: Document, source: URL, to url: URL, content: (Page) -> PageContent?) -> Bool {
         let result = PDFDocument()
+        // A page loses its content if the document that it came from is gone, so keep them all.
+        // A new copy of the source is necessary, because the screen still uses the other one.
+        let source = PDFDocument(url: source)
+        var parts: [PDFDocument] = []
         for page in document.pages {
             if let content = content(page) {
-                let new = PDFDocument(data: pdf(content, scale: 3))?.page(at: 0)
-                if let new { result.insert(new, at: result.pageCount) }
-            } else if let old = page.pdfPage.flatMap({ source?.page(at: $0) })?.copy() as? PDFPage {
+                guard let part = PDFDocument(data: pdf(content, scale: 3)), let new = part.page(at: 0) else { return false }
+                parts.append(part)
+                result.insert(new, at: result.pageCount)
+            } else if let old = page.pdfPage.flatMap({ source?.page(at: $0) }) {
                 result.insert(old, at: result.pageCount)
             }
         }
-        return result.pageCount == document.pages.count && result.write(to: url)
+        return withExtendedLifetime((source, parts)) {
+            result.pageCount == document.pages.count && result.write(to: url)
+        }
     }
 
     private static func draw(_ page: PageContent, area: CGRect, scale: Double) {
