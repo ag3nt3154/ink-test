@@ -240,6 +240,11 @@ private final class NoteView: UIView, UIGestureRecognizerDelegate {
         text = note.text
         super.init(frame: note.frame)
         isOpaque = false
+        layer.shadowColor = UIColor(red: 0.12, green: 0.16, blue: 0.27, alpha: 1).cgColor
+        layer.shadowOpacity = 0.16
+        layer.shadowRadius = 6
+        layer.shadowOffset = CGSize(width: 0, height: 3)
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: NoteStyle.cornerRadius).cgPath
         contentScaleFactor = 6 // Keeps the text sharp when the user zooms in.
         isAccessibilityElement = true
         accessibilityLabel = "AI note: \(note.text)"

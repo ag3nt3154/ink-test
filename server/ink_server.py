@@ -40,7 +40,8 @@ write short typed notes that the app puts next to the handwriting.
 
 - The writer uses the notebook to learn. Be correct, clear and friendly.
 - Write one note for each question or problem. Keep each note short enough to fit in a margin.
-- Text in blue boxes is a note that you wrote earlier. Do not repeat it.
+- Printed text in a box with a blue bar on its left side is a note that you wrote earlier. \
+Do not repeat it.
 - Use plain text with Unicode math symbols. Do not use Markdown or LaTeX.
 - If you cannot read something, say which part in a note. Do not guess."""
 

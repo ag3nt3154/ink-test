@@ -8,7 +8,13 @@ struct AINote: Codable, Identifiable, Equatable {
     var y: Double
 
     var frame: CGRect {
-        CGRect(origin: CGPoint(x: x, y: y), size: NoteStyle.size(of: text))
+        // A new font can make an old note larger, but it must stay on the page.
+        let size = NoteStyle.size(of: text)
+        let page = PageGeometry.rect
+        return CGRect(
+            x: min(x, max(0, page.maxX - size.width)), y: min(y, max(0, page.maxY - size.height)),
+            width: size.width, height: size.height
+        )
     }
 }
 
@@ -22,10 +28,13 @@ struct Page: Codable, Identifiable, Equatable {
 
 /// One drawing method for the screen, the PDF and the picture for Claude.
 enum NoteStyle {
-    private static let maxTextWidth = 300.0
-    private static let padding = 10.0
-    private static let ink = UIColor(red: 0.05, green: 0.25, blue: 0.70, alpha: 1)
-    private static let fill = UIColor(red: 0.91, green: 0.95, blue: 1, alpha: 1)
+    private static let maxTextWidth = 340.0
+    private static let padding = UIEdgeInsets(top: 13, left: 25, bottom: 14, right: 16)
+    static let cornerRadius = 12.0
+    private static let text = UIColor(red: 0.13, green: 0.14, blue: 0.18, alpha: 1)
+    private static let card = UIColor(red: 1, green: 0.992, blue: 0.973, alpha: 1)
+    private static let border = UIColor(red: 0.90, green: 0.88, blue: 0.82, alpha: 1)
+    private static let bar = UIColor(red: 0.29, green: 0.39, blue: 0.79, alpha: 1)
 
     /// The LaTeX font. Math symbols that it does not have come from its partner font.
     static let font: UIFont = {
@@ -38,15 +47,28 @@ enum NoteStyle {
                 CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
             }
         }
-        guard let serif = UIFont(name: "CMUSerif-Roman", size: 20) else { return .systemFont(ofSize: 18) }
+        guard let serif = UIFont(name: "CMUSerif-Roman", size: 20) else {
+            // The serif font of Apple, "New York".
+            let system = UIFont.systemFont(ofSize: 18).fontDescriptor
+            return UIFont(descriptor: system.withDesign(.serif) ?? system, size: 18)
+        }
         let math = UIFontDescriptor(name: "LatinModernMath-Regular", size: 20)
         return UIFont(descriptor: serif.fontDescriptor.addingAttributes([.cascadeList: [math]]), size: 20)
     }()
 
-    private static func styled(_ text: String) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: ink
+    private static func styled(_ string: String) -> NSAttributedString {
+        let lines = NSMutableParagraphStyle()
+        lines.lineSpacing = 2
+        let result = NSMutableAttributedString(string: string, attributes: [
+            .font: font, .foregroundColor: text, .paragraphStyle: lines
         ])
+        // The raised numbers of CMU Serif are too heavy next to its thin letters.
+        if let math = UIFont(name: "LatinModernMath-Regular", size: 20) {
+            for (i, unit) in string.utf16.enumerated() where [0xB9, 0xB2, 0xB3].contains(unit) {
+                result.addAttribute(.font, value: math, range: NSRange(location: i, length: 1))
+            }
+        }
+        return result
     }
 
     static func size(of text: String) -> CGSize {
@@ -55,19 +77,22 @@ enum NoteStyle {
             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
         )
         return CGSize(
-            width: max(40, bounds.width.rounded(.up)) + 2 * padding,
-            height: max(20, bounds.height.rounded(.up)) + 2 * padding
+            width: max(40, bounds.width.rounded(.up)) + padding.left + padding.right,
+            height: max(20, bounds.height.rounded(.up)) + padding.top + padding.bottom
         )
     }
 
     static func draw(_ text: String, in rect: CGRect) {
-        let box = UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 8)
-        fill.setFill()
+        let box = UIBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: cornerRadius)
+        card.setFill()
         box.fill()
-        ink.withAlphaComponent(0.4).setStroke()
+        border.setStroke()
         box.stroke()
+        let line = CGRect(x: rect.minX + 10, y: rect.minY + 13, width: 3, height: rect.height - 26)
+        bar.setFill()
+        UIBezierPath(roundedRect: line, cornerRadius: 1.5).fill()
         styled(text).draw(
-            with: rect.insetBy(dx: padding, dy: padding),
+            with: rect.inset(by: padding),
             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
         )
     }
