@@ -18,7 +18,9 @@ user does not have to search in the raw notes.
 - Text becomes Markdown. Diagrams become Mermaid.
 - The app shows the generated version first. The user then decides: improve it, review it, or save it.
 - The summary opens in a floating window. The user checks it there and decides to save it or not.
-- Save writes a Markdown file in Google Drive, in the `black_grimoire` folder.
+- Save writes a Markdown file in Google Drive, in `black_grimoire/wiki/knowledge/<subject>/`.
+  Proposed: Claude suggests an existing subject folder, or a new one, and the user can change it
+  in the window before Save.
 - The original is not kept in the result: no copy or picture of the raw notes. Claude must
   understand the notes and write them again in a new structure, not only type what is there.
 
@@ -31,7 +33,7 @@ user does not have to search in the raw notes.
 3. The floating window has three actions: **Improve** (the user writes what to change, and
    Claude makes a new version), **Edit** (the user changes the text) and **Save**. Nothing is in
    the wiki before Save.
-4. The server, not the AI, writes one Markdown file, only in one folder of `black_grimoire` that the user set.
+4. The server, not the AI, writes one Markdown file, only in the knowledge folder that the user set.
    Math is LaTeX. Obsidian shows Markdown, LaTeX and Mermaid. The file names the notebook and
    the pages it came from.
 5. A second summary of the same notebook updates its file, and the user sees the changes first.
@@ -51,5 +53,4 @@ wiki, which are in the `AGENTS.md` of the vault. The vault is private: never cop
 
 ## To decide
 
-- The place in the vault: the shared wiki for knowledge, or the folder for notes.
 - If the user wants to delete the raw pages on the iPad after Save, or only keep them out of the wiki.
