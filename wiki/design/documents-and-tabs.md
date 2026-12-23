@@ -47,6 +47,20 @@ Details of the build (2026-12-23):
 - Backup folder: `documents/<id>/document.json` and `source.pdf`, and readable copies in
   `pdf/<name>/Page 001.pdf`. Pages that are in no document come back as "Restored pages".
 
+## Improvements after the iPad test of step B
+
+Step B works on the iPad (user, 2026-12-23). The user asked for these changes, for later:
+
+- **Zoom out more**, for notebooks and PDFs. Now `minimumZoomScale` is the page width, so the
+  user cannot see a full page.
+- **Scroll to the next page**, and not only the arrows at the top. Now the canvas shows one
+  page. Do it together with the zoom, because both change how `CanvasView` shows pages.
+- **Smaller font in AI notes**, maybe as a setting. Now it is 20 points.
+- **Ruled lines closer together.** 7 mm is still too wide. Old ink does not move with the lines.
+- **A short title on each AI note.** The server must ask Claude for it. The sidebar and a
+  collapsed notes window can show it.
+- **Replace the Apple tool picker soon.** The user finds it very irritating. See "Later".
+
 ## Step C: side by side and pasted pictures
 
 - A button shows two tabs next to each other, each with its own page and zoom.
