@@ -21,6 +21,7 @@ user does not have to search in the raw notes.
 - Save writes a Markdown file in Google Drive, in `black_grimoire/wiki/knowledge/<subject>/`.
   Proposed: Claude suggests an existing subject folder, or a new one, and the user can change it
   in the window before Save.
+- The raw pages stay in the notebook on the iPad, with no change. The app does not ask to delete them.
 - The original is not kept in the result: no copy or picture of the raw notes. Claude must
   understand the notes and write them again in a new structure, not only type what is there.
 
@@ -40,8 +41,6 @@ user does not have to search in the raw notes.
 6. Mermaid is for boxes and arrows: processes, trees, sequences, mind maps. It cannot show a
    geometry figure or most graphs of functions correctly. Claude draws these again as a clean
    vector drawing (SVG), or describes them in words. The server checks that the code is valid.
-7. After Save, the app asks if the user wants to delete the raw pages. It never deletes them
-   automatically, because the user can find an error in the summary later.
 
 The summary must follow the rules and the format of that
 wiki, which are in the `AGENTS.md` of the vault. The vault is private: never copy its content here.
@@ -50,7 +49,3 @@ wiki, which are in the `AGENTS.md` of the vault. The vault is private: never cop
 
 - The text of all pages, see [the options of Ask](../design/ask-options.md).
 - Markdown, math and Mermaid in the app, to show the summary.
-
-## To decide
-
-- If the user wants to delete the raw pages on the iPad after Save, or only keep them out of the wiki.
