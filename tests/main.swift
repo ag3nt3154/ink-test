@@ -1,4 +1,4 @@
-// Runs on the GitHub Mac with PageGeometry.swift, AIOptions.swift and BackupQueue.swift. See build.yml.
+// Runs on the GitHub Mac with PageGeometry.swift, AIOptions.swift and others. See build.yml.
 import CoreGraphics
 import Foundation
 
@@ -69,6 +69,21 @@ check(InkGroups.boxes(of: letters + [far]) == [CGRect(x: 100, y: 100, width: 190
 check(InkGroups.boxes(of: [letters[0], letters[4], letters[2], letters[1], letters[3]]).count == 1,
       "the order of the strokes is not important")
 check(InkGroups.boxes(of: []).isEmpty, "no ink gives no boxes")
+
+// LaTeX look
+typealias Piece = MathText.Piece
+check(MathText.pieces(of: "x² + y₁₂") == [
+    Piece(text: "x", style: .normal), Piece(text: "2", style: .raised),
+    Piece(text: " + y", style: .normal), Piece(text: "12", style: .lowered)
+], "raised and lowered numbers")
+check(MathText.pieces(of: "10⁻³ⁿ").last == Piece(text: "−3n", style: .raised), "a raised minus and letter")
+check(MathText.pieces(of: "2α, ω") == [
+    Piece(text: "2", style: .normal), Piece(text: "\u{1D6FC}", style: .math),
+    Piece(text: ", ", style: .normal), Piece(text: "\u{1D714}", style: .math)
+], "single Greek letters are math")
+check(MathText.pieces(of: "λόγος και") .allSatisfy { $0.style != .raised }, "Greek text is accepted")
+check(MathText.pieces(of: "και") == [Piece(text: "και", style: .normal)], "a Greek word stays normal text")
+check(MathText.pieces(of: "").isEmpty, "an empty note")
 
 // Note placement
 let ink = CGRect(x: 100, y: 200, width: 400, height: 80)

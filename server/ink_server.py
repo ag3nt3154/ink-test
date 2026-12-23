@@ -184,7 +184,7 @@ def demo_ai(question, model, effort):
     return [
         {"text": f"Demo note. The PC received a picture of {width} x {height} pixels.",
          "box": [width * 0.1, height * 0.1, width * 0.6, height * 0.2]},
-        {"text": "Second demo note: 3x + 7 = 25, so x = 6 ✓ ∫ 2x dx = x² + C, α ≤ √β, x ∈ ℝ",
+        {"text": "Second demo note: 3x + 7 = 25, so x = 6 ✓ ∫ 2x dx = x² + C, α ≤ √β, x₁ ∈ ℝ, 10⁻³ⁿ",
          "box": [width * 0.1, height * 0.3, width * 0.6, height * 0.4]},
     ], f"demo-{model}"
 

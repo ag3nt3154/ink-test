@@ -28,7 +28,7 @@ jobs:
 
       - name: Test page logic
         run: |
-          swiftc PageGeometry.swift AIOptions.swift BackupQueue.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
+          swiftc PageGeometry.swift AIOptions.swift BackupQueue.swift MathText.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
           "$RUNNER_TEMP/logic-tests"
 
       - name: Prepare

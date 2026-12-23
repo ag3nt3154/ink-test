@@ -59,14 +59,23 @@ enum NoteStyle {
     private static func styled(_ string: String) -> NSAttributedString {
         let lines = NSMutableParagraphStyle()
         lines.lineSpacing = 2
-        let result = NSMutableAttributedString(string: string, attributes: [
-            .font: font, .foregroundColor: text, .paragraphStyle: lines
-        ])
-        // The raised numbers of CMU Serif are too heavy next to its thin letters.
-        if let math = UIFont(name: "LatinModernMath-Regular", size: 20) {
-            for (i, unit) in string.utf16.enumerated() where [0xB9, 0xB2, 0xB3].contains(unit) {
-                result.addAttribute(.font, value: math, range: NSRange(location: i, length: 1))
+        let size = font.pointSize
+        let small = font.withSize(size * 0.7)
+        let math = UIFont(name: "LatinModernMath-Regular", size: size) ?? font
+        let result = NSMutableAttributedString()
+        for piece in MathText.pieces(of: string) {
+            var look: [NSAttributedString.Key: Any] = [.foregroundColor: text, .paragraphStyle: lines]
+            switch piece.style {
+            case .normal: look[.font] = font
+            case .math: look[.font] = math
+            case .raised:
+                look[.font] = small
+                look[.baselineOffset] = size * 0.36
+            case .lowered:
+                look[.font] = small
+                look[.baselineOffset] = -size * 0.15
             }
+            result.append(NSAttributedString(string: piece.text, attributes: look))
         }
         return result
     }
