@@ -44,7 +44,9 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             // The system can stop the app at any time after it leaves the screen.
             if phase != .active { notebook.saveNow() }
+            if phase == .active { notebook.loadOptions() }
         }
+        .task { notebook.loadOptions() }
     }
 
     private var hasMessage: Binding<Bool> {
@@ -72,11 +74,13 @@ struct ContentView: View {
             } else if notebook.picking {
                 Button("Cancel") { notebook.cancelPicking() }
             } else {
+                if let options = notebook.options { modelMenu(options) }
                 Button("Circle", systemImage: "lasso") { notebook.pickArea() }
                 Button("Ask") { notebook.ask() }
             }
             Menu("More", systemImage: "ellipsis.circle") {
                 Text(notebook.status)
+                if let model = notebook.lastModel { Text("Last answer: \(model)") }
                 Toggle("Finger draws", isOn: $fingerDraws)
                 Button("Export PDF", systemImage: "square.and.arrow.up") {
                     pdf = notebook.exportPDF().map { SharedFile(url: $0) }
@@ -89,6 +93,22 @@ struct ContentView: View {
                 }
             }
         }
+    }
+}
+
+extension ContentView {
+    private func modelMenu(_ options: AIOptions) -> some View {
+        let model = options.model(for: notebook.model)
+        let effort = options.effort(for: notebook.effort)
+        return Menu("\(model.name) · \(effort.name)") {
+            Picker("Model", selection: Binding { model.id } set: { notebook.model = $0 }) {
+                ForEach(options.models) { Text($0.name).tag($0.id) }
+            }
+            Picker("Effort", selection: Binding { effort.id } set: { notebook.effort = $0 }) {
+                ForEach(options.efforts) { Text($0.name).tag($0.id) }
+            }
+        }
+        .pickerStyle(.inline)
     }
 }
 

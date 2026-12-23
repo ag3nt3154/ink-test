@@ -23,21 +23,37 @@ struct PCClient {
         }
     }
 
-    private struct Answers: Decodable { let notes: [Answer] }
+    struct Reply: Decodable {
+        let notes: [Answer]
+        /// The exact model that wrote the notes. An old server does not send it.
+        let model: String?
+    }
+
+    private struct Question: Encodable {
+        let image: String
+        let model: String?
+        let effort: String?
+    }
+
     private struct ServerError: Decodable { let error: String }
 
     let address: String
     let code: String
 
-    func check() async throws {
-        _ = try await send("health", body: nil, timeout: 10)
+    /// Checks the connection. The result is nil if an old server does not send its options.
+    @discardableResult
+    func check() async throws -> AIOptions? {
+        let data = try await send("health", body: nil, timeout: 10)
+        return try? JSONDecoder().decode(AIOptions.self, from: data)
     }
 
-    func ask(png: Data) async throws -> [Answer] {
-        let body = try JSONEncoder().encode(["image": png.base64EncodedString()])
+    func ask(png: Data, model: String?, effort: String?) async throws -> Reply {
+        let body = try JSONEncoder().encode(
+            Question(image: png.base64EncodedString(), model: model, effort: effort)
+        )
         let data = try await send("ask", body: body, timeout: 180)
         do {
-            return try JSONDecoder().decode(Answers.self, from: data).notes
+            return try JSONDecoder().decode(Reply.self, from: data)
         } catch {
             throw Failure.refused("The PC returned an answer that the app cannot read.")
         }

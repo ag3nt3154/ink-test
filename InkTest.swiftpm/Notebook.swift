@@ -12,7 +12,17 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
     @Published var message: String?
     @Published var editing: AINote?
     @Published var needsConnection = false
-    var connection = Connection.load()
+    @Published private(set) var options = Notebook.savedOptions()
+    @Published private(set) var lastModel: String?
+    @Published var model = UserDefaults.standard.string(forKey: "ai-model") {
+        didSet { UserDefaults.standard.set(model, forKey: "ai-model") }
+    }
+    @Published var effort = UserDefaults.standard.string(forKey: "ai-effort") {
+        didSet { UserDefaults.standard.set(effort, forKey: "ai-effort") }
+    }
+    var connection = Connection.load() {
+        didSet { loadOptions() }
+    }
 
     private let folder = URL.documentsDirectory
     private var indexURL: URL { folder.appending(path: "notebook.json") }
@@ -88,6 +98,22 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
 
     // MARK: Ask
 
+    private static func savedOptions() -> AIOptions? {
+        UserDefaults.standard.data(forKey: "ai-options")
+            .flatMap { try? JSONDecoder().decode(AIOptions.self, from: $0) }
+    }
+
+    /// Gets the models and efforts from the PC. If the PC is off, the last list stays.
+    func loadOptions() {
+        guard connection.isComplete else { return }
+        let client = connection.client
+        Task {
+            guard let new = try? await client.check(), new != options else { return }
+            options = new
+            UserDefaults.standard.set(try? JSONEncoder().encode(new), forKey: "ai-options")
+        }
+    }
+
     func pickArea() {
         guard ready() else { return }
         picking = true
@@ -114,12 +140,15 @@ final class Notebook: NSObject, ObservableObject, PKCanvasViewDelegate {
         let scale = PictureScale.best(for: area.size)
         let png = PageRenderer.png(drawing: canvas.drawing, notes: page.notes, area: area, scale: scale)
         let client = connection.client
+        let model = options?.model(for: self.model).id
+        let effort = options?.effort(for: self.effort).id
         asking = true
         Task {
             defer { asking = false }
             do {
-                let answers = try await client.ask(png: png)
-                add(answers, to: page.id, area: area, scale: scale)
+                let reply = try await client.ask(png: png, model: model, effort: effort)
+                lastModel = reply.model
+                add(reply.notes, to: page.id, area: area, scale: scale)
             } catch {
                 message = error.localizedDescription
             }

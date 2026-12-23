@@ -13,8 +13,8 @@ let package = Package(
             name: "InkTest",
             targets: ["AppModule"],
             bundleIdentifier: "com.example.inktest",
-            displayVersion: "0.2",
-            bundleVersion: "2",
+            displayVersion: "0.3",
+            bundleVersion: "3",
             appIcon: .placeholder(icon: .pencil),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [

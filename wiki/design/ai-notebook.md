@@ -2,7 +2,7 @@
 title: AI notebook design
 description: iPad PencilKit notebook that sends a page picture to a PC server, where Claude Code answers with typed notes on a separate layer
 tags: [PencilKit, InkCanvasView, NotePlacer, ink_server.py, claude-code, structured-output, pairing-code, local-network]
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 # AI notebook design
 
@@ -25,6 +25,10 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
   the exact bounds of each stroke.
 - **Claude Code runs with no tools, no MCP servers and no customizations.** Text on a page
   is untrusted, so it must not be able to cause an action on the PC.
+- **The PC owns the list of models and efforts.** `/health` sends the list and the app
+  shows it, so a different AI needs no change in the app. The server refuses names that are
+  not in the list, because they go into a command line. The short name `opus` selects the
+  newest Opus that the installed Claude Code knows, so update it with `claude update`.
 - **Fixed page size of 1024 x 1448 points.** Coordinates stay valid on each screen size.
 - **Notes stay on the iPad.** The server does not store pictures. Pages that are sent do
   go to Anthropic through Claude Code.

@@ -16,7 +16,6 @@ import struct
 import subprocess
 import tempfile
 import threading
-from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,6 +23,11 @@ MAX_BODY = 14 * 1024 * 1024
 AI_TIMEOUT = 170  # Shorter than the app's 180 seconds, so that the app gets our error text.
 CODE_FILE = Path.home() / ".ink-server" / "code.txt"
 CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # No letters that look the same.
+
+# The short names always select the newest version that this Claude Code knows.
+MODELS = [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]
+EFFORTS = [("low", "Low"), ("medium", "Medium"), ("high", "High"),
+           ("xhigh", "Extra high"), ("max", "Maximum")]
 
 SYSTEM_PROMPT = """\
 You are the assistant inside a handwritten notebook. You see a picture of a page and you \
@@ -55,6 +59,15 @@ SCHEMA = {
 }
 
 
+def make_options(model="opus", effort="medium"):
+    """The choices that the app shows, and the defaults."""
+    models = [{"id": i, "name": n} for i, n in MODELS]
+    if model not in [m["id"] for m in models]:
+        models.insert(0, {"id": model, "name": model})
+    return {"models": models, "efforts": [{"id": i, "name": n} for i, n in EFFORTS],
+            "model": model, "effort": effort}
+
+
 class AIError(Exception):
     """The AI gave no usable answer. The message is shown on the iPad."""
 
@@ -69,7 +82,8 @@ def check_notes(data):
     return notes
 
 
-def ask_claude_code(png, width, height, model="opus"):
+def ask_claude_code(png, width, height, model, effort):
+    """Returns the notes and the exact name of the model that wrote them."""
     exe = shutil.which("claude")
     if not exe:
         raise AIError("Claude Code is not installed on the PC.")
@@ -83,7 +97,7 @@ def ask_claude_code(png, width, height, model="opus"):
     # A page is untrusted text, so Claude Code gets no tools and no customizations.
     cmd = [exe, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-           "--model", model, "--effort", "medium",
+           "--model", model, "--effort", effort,
            "--system-prompt", SYSTEM_PROMPT, "--json-schema", json.dumps(SCHEMA)]
     # Use the normal Claude Code sign-in, not a key or a parent session from this terminal.
     env = {k: v for k, v in os.environ.items()
@@ -93,7 +107,7 @@ def ask_claude_code(png, width, height, model="opus"):
                              encoding="utf-8", errors="replace", timeout=AI_TIMEOUT, env=env,
                              cwd=tempfile.gettempdir())
     except subprocess.TimeoutExpired:
-        raise AIError("Claude Code took too long. Try a smaller area.") from None
+        raise AIError("Claude Code took too long. Try a smaller area or a lower effort.") from None
     except OSError as e:
         raise AIError(f"Claude Code did not start: {e}") from None
 
@@ -109,16 +123,17 @@ def ask_claude_code(png, width, height, model="opus"):
         raise AIError(f"Claude Code stopped with no answer. {run.stderr.strip()[-200:]}".strip())
     if result.get("is_error"):
         raise AIError(f"Claude Code: {result.get('result') or result.get('subtype') or 'unknown error'}")
-    return check_notes(result.get("structured_output"))
+    used = ", ".join(result.get("modelUsage") or {}) or model
+    return check_notes(result.get("structured_output")), used
 
 
-def demo_ai(png, width, height):
+def demo_ai(png, width, height, model, effort):
     return [
         {"text": f"Demo note. The PC received a picture of {width} x {height} pixels.",
          "box": [width * 0.1, height * 0.1, width * 0.6, height * 0.2]},
         {"text": "Second demo note: 3x + 7 = 25, so x = 6 ✓",
          "box": [width * 0.1, height * 0.3, width * 0.6, height * 0.4]},
-    ]
+    ], f"demo-{model}"
 
 
 def png_size(data):
@@ -133,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.authorized():
             if self.path == "/health":
-                self.reply(200, {"ok": True})
+                self.reply(200, {"ok": True, **self.server.options})
             else:
                 self.reply(404, {"error": "Unknown address."})
 
@@ -153,18 +168,27 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/ask":
             return self.reply(404, {"error": "Unknown address."})
         try:
-            png = base64.b64decode(json.loads(body)["image"], validate=True)
+            request = json.loads(body)
+            png = base64.b64decode(request["image"], validate=True)
             width, height = png_size(png)
         except (ValueError, KeyError, TypeError, binascii.Error):
             return self.reply(400, {"error": "The request has no valid picture."})
+        # These go into a command line, so only the names in our own lists are permitted.
+        options = self.server.options
+        model = request.get("model", options["model"])
+        effort = request.get("effort", options["effort"])
+        if model not in [m["id"] for m in options["models"]]:
+            return self.reply(400, {"error": "This model is not available on the PC."})
+        if effort not in [e["id"] for e in options["efforts"]]:
+            return self.reply(400, {"error": "This effort is not available on the PC."})
         try:
             with self.server.ai_lock:  # One page at a time.
-                notes = self.server.ai(png, width, height)
+                notes, used = self.server.ai(png, width, height, model, effort)
         except AIError as e:
             print(f"Ask failed: {e}")
             return self.reply(502, {"error": str(e)})
-        print(f"Answered a {width} x {height} picture with {len(notes)} notes")
-        self.reply(200, {"notes": notes})
+        print(f"Answered a {width} x {height} picture with {len(notes)} notes ({used}, {effort} effort)")
+        self.reply(200, {"notes": notes, "model": used, "effort": effort})
 
     def authorized(self):
         sent = self.headers.get("Authorization", "").encode("utf-8", "replace")
@@ -185,9 +209,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(host, port, code, ai):
+def make_server(host, port, code, ai, options=None):
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
+    httpd.options = options or make_options()
     httpd.code, httpd.ai, httpd.ai_lock = code, ai, threading.Lock()
     return httpd
 
@@ -217,13 +242,14 @@ def main():
     p = argparse.ArgumentParser(description="Answers notebook pages from the iPad with Claude Code.")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--host", default="0.0.0.0", help="network address to listen on")
-    p.add_argument("--model", default="opus", help="Claude Code model name")
+    p.add_argument("--model", default="opus", help="default Claude Code model")
+    p.add_argument("--effort", default="medium", choices=[i for i, _ in EFFORTS], help="default effort")
     p.add_argument("--code", help="use this pairing code, not the saved one")
     p.add_argument("--demo", action="store_true", help="return sample notes and do not use Claude Code")
     args = p.parse_args()
     code = args.code or load_code()
-    ai = demo_ai if args.demo else partial(ask_claude_code, model=args.model)
-    httpd = make_server(args.host, args.port, code, ai)
+    ai = demo_ai if args.demo else ask_claude_code
+    httpd = make_server(args.host, args.port, code, ai, make_options(args.model, args.effort))
     print(f"Ink server is ready{' in DEMO mode' if args.demo else ''}. Type this into the iPad app:")
     print(f"  Address:      {local_address()}:{args.port}")
     print(f"  Pairing code: {code}")

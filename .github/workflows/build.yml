@@ -28,7 +28,7 @@ jobs:
 
       - name: Test page logic
         run: |
-          swiftc PageGeometry.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
+          swiftc PageGeometry.swift AIOptions.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
           "$RUNNER_TEMP/logic-tests"
 
       - name: Prepare
@@ -50,20 +50,21 @@ jobs:
         run: |
           OUT="$RUNNER_TEMP/out"
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -maxdepth 2 -name '*.app' | head -1)
-          python3 ../server/ink_server.py --demo --host 127.0.0.1 --code ci-code > "$OUT/server.log" 2>&1 &
+          python3 -u ../server/ink_server.py --demo --host 127.0.0.1 --code ci-code > "$OUT/server.log" 2>&1 &
           xcrun simctl bootstatus "$UDID"
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-ask \
-            -test-address 127.0.0.1:8765 -test-code ci-code
+            -test-address 127.0.0.1:8765 -test-code ci-code -ai-model sonnet -ai-effort high
           sleep 20
           xcrun simctl io "$UDID" screenshot "$OUT/1-asked.png"
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
           ls -l "$DATA"
           cp "$DATA/notebook.json" "$OUT/"
           test "$(jq '.[0].notes | length' "$DATA/notebook.json")" = 2
+          grep -q "demo-sonnet, high effort" "$OUT/server.log"
           ls "$DATA"/ink-*.pkdrawing
           xcrun simctl terminate "$UDID" "$BUNDLE_ID"
-          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" -test-address 127.0.0.1:8765 -test-code ci-code
           sleep 8
           xcrun simctl io "$UDID" screenshot "$OUT/2-after-restart.png"
 

@@ -1,4 +1,4 @@
-// Runs on the GitHub Mac: swiftc InkTest.swiftpm/PageGeometry.swift tests/main.swift
+// Runs on the GitHub Mac with PageGeometry.swift and AIOptions.swift. See build.yml.
 import CoreGraphics
 import Foundation
 
@@ -12,6 +12,16 @@ let size = CGSize(width: 200, height: 60)
 func placed(_ anchor: CGRect, _ obstacles: [CGRect]) -> CGRect {
     CGRect(origin: NotePlacer.place(size: size, near: anchor, avoiding: obstacles), size: size)
 }
+
+// Model and effort choices
+let options = try JSONDecoder().decode(AIOptions.self, from: Data("""
+{"ok": true, "model": "opus", "effort": "medium",
+ "models": [{"id": "opus", "name": "Opus"}, {"id": "haiku", "name": "Haiku"}],
+ "efforts": [{"id": "low", "name": "Low"}, {"id": "medium", "name": "Medium"}]}
+""".utf8))
+check(options.model(for: "haiku").name == "Haiku", "the saved model is used")
+check(options.model(for: nil).id == "opus", "no saved model gives the PC default")
+check(options.effort(for: "gone").id == "medium", "an effort that the PC does not offer gives the default")
 
 // Note placement
 let ink = CGRect(x: 100, y: 200, width: 400, height: 80)

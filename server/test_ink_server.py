@@ -18,9 +18,9 @@ NOTE = {"text": "x = 6", "box": [1, 2, 3, 4]}
 def server():
     calls = []
 
-    def ai(png, width, height):
-        calls.append((png, width, height))
-        return [NOTE]
+    def ai(png, width, height, model, effort):
+        calls.append((png, width, height, model, effort))
+        return [NOTE], "exact-model"
 
     httpd = srv.make_server("127.0.0.1", 0, "good-code", ai)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -47,12 +47,38 @@ def picture(raw=PNG):
 
 
 def test_ask_returns_notes_and_measures_the_picture(server):
-    assert call(server, "/ask", picture()) == (200, {"notes": [NOTE]})
-    assert server.calls == [(PNG, 640, 480)]
+    assert call(server, "/ask", picture()) == (
+        200, {"notes": [NOTE], "model": "exact-model", "effort": "medium"})
+    assert server.calls == [(PNG, 640, 480, "opus", "medium")]
 
 
-def test_health(server):
-    assert call(server, "/health") == (200, {"ok": True})
+def test_ask_uses_the_selected_model_and_effort(server):
+    assert call(server, "/ask", picture() | {"model": "haiku", "effort": "high"})[0] == 200
+    assert server.calls == [(PNG, 640, 480, "haiku", "high")]
+
+
+@pytest.mark.parametrize("choice", [
+    {"model": "unknown"}, {"model": "--dangerously-skip-permissions"}, {"model": 5}, {"model": ["opus"]},
+    {"effort": "huge"}, {"effort": {}},
+])
+def test_unknown_choices_do_not_reach_the_ai(server, choice):
+    status, body = call(server, "/ask", picture() | choice)
+    assert status == 400 and "not available" in body["error"]
+    assert server.calls == []
+
+
+def test_health_lists_the_choices(server):
+    status, body = call(server, "/health")
+    assert status == 200 and body["ok"] is True
+    assert {"id": "opus", "name": "Opus"} in body["models"]
+    assert [e["id"] for e in body["efforts"]] == ["low", "medium", "high", "xhigh", "max"]
+    assert (body["model"], body["effort"]) == ("opus", "medium")
+
+
+def test_a_different_start_model_is_added_to_the_choices():
+    options = srv.make_options("claude-opus-5-5", "low")
+    assert options["models"][0] == {"id": "claude-opus-5-5", "name": "claude-opus-5-5"}
+    assert (options["model"], options["effort"]) == ("claude-opus-5-5", "low")
 
 
 @pytest.mark.parametrize("path,body", [("/health", None), ("/ask", picture())])
@@ -92,9 +118,12 @@ def fake_run(monkeypatch, result, returncode=0):
 
 def test_claude_code_gets_picture_but_no_tools_or_api_key(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
-    seen = fake_run(monkeypatch, {"type": "result", "is_error": False, "structured_output": {"notes": [NOTE]}})
-    assert srv.ask_claude_code(PNG, 640, 480) == [NOTE]
+    seen = fake_run(monkeypatch, {"type": "result", "is_error": False, "structured_output": {"notes": [NOTE]},
+                                  "modelUsage": {"claude-sonnet-5-6": {}}})
+    assert srv.ask_claude_code(PNG, 640, 480, "sonnet", "high") == ([NOTE], "claude-sonnet-5-6")
     cmd = seen["cmd"]
+    assert cmd[cmd.index("--model") + 1] == "sonnet"
+    assert cmd[cmd.index("--effort") + 1] == "high"
     assert cmd[cmd.index("--tools") + 1] == ""
     assert "--strict-mcp-config" in cmd and "--safe-mode" in cmd
     assert "ANTHROPIC_API_KEY" not in seen["env"]
@@ -112,7 +141,7 @@ def test_claude_code_gets_picture_but_no_tools_or_api_key(monkeypatch):
 def test_claude_code_failures_raise(monkeypatch, result):
     fake_run(monkeypatch, result)
     with pytest.raises(srv.AIError):
-        srv.ask_claude_code(PNG, 640, 480)
+        srv.ask_claude_code(PNG, 640, 480, "opus", "medium")
 
 
 def test_claude_code_timeout(monkeypatch):
@@ -121,7 +150,7 @@ def test_claude_code_timeout(monkeypatch):
         raise subprocess.TimeoutExpired(cmd, 1)
     monkeypatch.setattr(srv.subprocess, "run", slow)
     with pytest.raises(srv.AIError):
-        srv.ask_claude_code(PNG, 640, 480)
+        srv.ask_claude_code(PNG, 640, 480, "opus", "medium")
 
 
 def test_pairing_code_is_kept(tmp_path):
