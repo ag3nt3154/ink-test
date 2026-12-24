@@ -14,6 +14,7 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
     let selector: TextSelector
     private let paper: PaperView
     private var shownPaper = Paper.ruled
+    private var place = (visible: CGRect.zero, zoom: CGFloat(1))
     /// All parts that keep the coordinates of the page. The canvas has its own zoom.
     private var scaled: [UIView] { [paper, pictureLayer, printLayer, selector, notesLayer, liveLayer, areaPicker] }
     private let size: CGSize
@@ -86,6 +87,8 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
             printLayer.zoomChanged(to: zoom)
         }
         if canvas.frame != window { canvas.frame = window }
+        place = (CGRect(x: window.minX / zoom, y: window.minY / zoom, width: window.width / zoom, height: window.height / zoom), zoom)
+        paper.look(at: place.visible, zoom: zoom)
         if canvas.zoomScale != zoom {
             canvas.minimumZoomScale = min(zoom, canvas.minimumZoomScale)
             canvas.maximumZoomScale = max(zoom, canvas.maximumZoomScale)
@@ -125,6 +128,7 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
         if content.paper != shownPaper {
             shownPaper = content.paper
             paper.show(content.sheet, content.paper)
+            paper.look(at: place.visible, zoom: place.zoom)
         }
         let old = editor?.id
         pictureLayer.show(content.pictures)

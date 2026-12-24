@@ -355,6 +355,18 @@ for size in [CGSize(width: 320, height: 400), CGSize(width: 700, height: 500)] {
 }
 check(RuledPaper.columns().first ?? -1 >= 0 && RuledPaper.columns().last ?? 9999 <= 1024 && RuledPaper.columns().count == 36, "squares on the paper")
 
+// Pictures of a PDF page
+let sheetRect = CGRect(x: 0, y: 0, width: 1024, height: 1448)
+check(PicturePlan.whole(sheetRect, scale: 2).scale == 2, "a page that fills the screen is sharp in one picture")
+for scale in [3.0, 8, 16] {
+    let full = PicturePlan.whole(sheetRect, scale: scale)
+    let seen = CGRect(x: 900, y: 1300, width: 2064 / scale, height: 2752 / scale)
+    let part = PicturePlan.part(sheetRect, visible: seen, scale: scale)
+    check(full.scale < scale && CGFloat(full.width * full.height) <= PicturePlan.mostPixels, "a large zoom does not need much memory: \(scale)")
+    check(part.map { $0.scale == scale && $0.area.insetBy(dx: -0.01, dy: -0.01).contains(seen.intersection(sheetRect)) && CGFloat($0.width * $0.height) < 20_000_000 } == true, "the visible part is sharp at \(scale)")
+}
+check(PicturePlan.part(sheetRect, visible: CGRect(x: 0, y: 2000, width: 10, height: 10), scale: 4) == nil, "nothing to draw outside the page")
+
 try typesetTests(CommandLine.arguments)
 
 exit(failures == 0 ? 0 : 1)

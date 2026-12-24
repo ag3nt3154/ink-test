@@ -6,6 +6,12 @@ final class PaperView: UIView {
     static let lineColor = UIColor(red: 0.78, green: 0.85, blue: 0.93, alpha: 1)
 
     private var lines: [CALayer] = []
+    private var picture: PDFPicture?
+
+    /// `visible` is the part of the page on the screen.
+    func look(at visible: CGRect, zoom: CGFloat) {
+        picture?.show(visible, scale: zoom * max(1, traitCollection.displayScale))
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -16,6 +22,7 @@ final class PaperView: UIView {
     func show(_ sheet: PDFSheet?, _ paper: Paper = .ruled) {
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
         lines = []
+        picture = nil
         // One plain layer for each line stays sharp at each zoom and needs almost no memory.
         let rows = RuledPaper.lines(bounds.size, below: sheet?.rect)
         func add(_ frame: CGRect) -> CALayer {
@@ -34,9 +41,9 @@ final class PaperView: UIView {
             if paper == .dots { layer.addSublayer(dots(rows, columns)) }
         }
         if let sheet {
-            let tiles = PDFTiles(sheet: sheet)
-            layer.addSublayer(tiles)
-            tiles.setNeedsDisplay()
+            let new = PDFPicture(sheet: sheet)
+            layer.addSublayer(new)
+            picture = new
         }
     }
 

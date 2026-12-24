@@ -215,3 +215,37 @@ enum WindowRoom {
         return inside(place.maxX, place.maxY)
     }
 }
+
+/// A picture of a part of a page: its place, and its pixels for each point.
+struct PicturePlan: Equatable {
+    /// About 36 MB. A page that fills the screen of a large iPad needs less.
+    static let mostPixels: CGFloat = 9_000_000
+
+    let area: CGRect
+    let scale: CGFloat
+    var width: Int { max(1, Int((area.width * scale).rounded())) }
+    var height: Int { max(1, Int((area.height * scale).rounded())) }
+
+    /// The full page, as sharp as the memory permits.
+    static func whole(_ rect: CGRect, scale: CGFloat) -> PicturePlan {
+        let most = (mostPixels / max(1, rect.width * rect.height)).squareRoot()
+        // A very large zoom has a sharp part above it, so half of the size is sufficient.
+        return PicturePlan(area: rect, scale: scale <= most ? scale : most / 2)
+    }
+
+    /// The visible part and some space around it. The edges are at full pixels.
+    static func part(_ rect: CGRect, visible: CGRect, scale: CGFloat) -> PicturePlan? {
+        let seen = visible.intersection(rect)
+        guard !seen.isNull, seen.width > 0, seen.height > 0 else { return nil }
+        var more = 0.25
+        while more > 0.01, seen.width * seen.height * scale * scale * (1 + 2 * more) * (1 + 2 * more) > mostPixels { more /= 2 }
+        let area = seen.insetBy(dx: -seen.width * more, dy: -seen.height * more).intersection(rect)
+        let pixels = CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale).integral
+        return PicturePlan(
+            area: CGRect(x: pixels.minX / scale, y: pixels.minY / scale, width: pixels.width / scale, height: pixels.height / scale), scale: scale
+        )
+    }
+
+    /// An old picture of the full page can stay if it is almost as sharp, or sharper but not much larger.
+    func isGood(for new: PicturePlan) -> Bool { area == new.area && scale >= new.scale * 0.99 && scale <= new.scale * 2.1 }
+}

@@ -92,26 +92,87 @@ struct PDFSheet {
     }
 }
 
-/// Shows a PDF page. The system asks only for the parts that are on the screen, at the
-/// present zoom, so the text stays sharp and a large page needs little memory.
-final class PDFTiles: CATiledLayer {
+/// Shows a PDF page: a picture of the full page, and at a large zoom a sharp picture of the part
+/// on the screen. A CATiledLayer does this too, but it changes the screen from its own threads, and
+/// that can stop the app while a sheet opens. Here only the drawing is in the background.
+final class PDFPicture: CALayer {
+    private static let queue = DispatchQueue(label: "pdf-pictures", qos: .userInitiated)
     private var sheet: PDFSheet?
+    private let whole = CALayer()
+    private let detail = CALayer()
+    private var wholePlan: PicturePlan?
+    private var detailPlan: PicturePlan?
+    private var drawing = false
+    /// The newest request. It waits while a picture is drawn, so a pinch does not make a long queue.
+    private var place: (visible: CGRect, scale: CGFloat)?
 
     convenience init(sheet: PDFSheet) {
         self.init()
         self.sheet = sheet
-        frame = sheet.rect
-        tileSize = CGSize(width: 1024, height: 1024)
-        levelsOfDetail = 5
-        levelsOfDetailBias = 3 // Eight times larger is still sharp.
+        addSublayer(whole)
+        addSublayer(detail)
     }
 
-    override class func fadeDuration() -> CFTimeInterval { 0 }
+    /// `visible` is the part of our page on the screen. `scale` is in pixels for each point.
+    func show(_ visible: CGRect, scale: CGFloat) {
+        place = (visible, scale)
+        next()
+    }
 
-    override func draw(in context: CGContext) {
-        guard let sheet else { return }
-        context.translateBy(x: -sheet.rect.minX, y: -sheet.rect.minY)
+    private func next() {
+        guard !drawing, let sheet, let place else { return }
+        let full = PicturePlan.whole(sheet.rect, scale: place.scale)
+        if wholePlan?.isGood(for: full) != true { return draw(full, sheet, isWhole: true) }
+        // The full page is as sharp as the screen.
+        guard full.scale < place.scale * 0.99 else {
+            detailPlan = nil
+            return set(detail, nil, .zero)
+        }
+        guard let part = PicturePlan.part(sheet.rect, visible: place.visible, scale: place.scale) else { return }
+        if let detailPlan, detailPlan.scale == part.scale,
+           // Half a point more, because these numbers are not exact.
+           detailPlan.area.insetBy(dx: -0.5, dy: -0.5).contains(place.visible.intersection(sheet.rect)) { return }
+        draw(part, sheet, isWhole: false)
+    }
+
+    private func draw(_ plan: PicturePlan, _ sheet: PDFSheet, isWhole: Bool) {
+        drawing = true
+        Self.queue.async { [weak self] in
+            // The user possibly scrolled away.
+            guard self != nil else { return }
+            let picture = Self.picture(plan, sheet)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.drawing = false
+                if isWhole { self.wholePlan = plan } else { self.detailPlan = plan }
+                self.set(isWhole ? self.whole : self.detail, picture, plan.area)
+                self.next()
+            }
+        }
+    }
+
+    private static func picture(_ plan: PicturePlan, _ sheet: PDFSheet) -> CGImage? {
+        guard let context = CGContext(
+            data: nil, width: plan.width, height: plan.height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: plan.width, height: plan.height))
+        // Our page has its zero point at the top left.
+        context.translateBy(x: 0, y: CGFloat(plan.height))
+        context.scaleBy(x: plan.scale, y: -plan.scale)
+        context.translateBy(x: -plan.area.minX, y: -plan.area.minY)
         sheet.draw(in: context)
+        return context.makeImage()
+    }
+
+    private func set(_ layer: CALayer, _ picture: CGImage?, _ frame: CGRect) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contents = picture
+        layer.frame = frame
+        CATransaction.commit()
     }
 }
 

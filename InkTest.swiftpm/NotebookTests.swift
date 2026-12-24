@@ -67,7 +67,7 @@ extension Notebook {
             // Cut the first line and its note, then undo, redo and undo. Each result is ink/notes.
             var steps: [String] = []
             let actions: [() -> Void] = [
-                { self.cut(CGRect(x: 30, y: 100, width: 980, height: (self.pages[self.index].notes[0].frame.maxY) - 98), on: page) },
+                { self.cut(CGRect(x: 30, y: 100, width: 980, height: (self.pages[self.index].notes.map(\.frame.maxY).min() ?? 0) - 98), on: page) },
                 { self.undo() },
                 { self.redo() },
                 { self.undo() }
