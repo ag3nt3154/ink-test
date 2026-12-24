@@ -175,6 +175,34 @@ extension Notebook {
         return page.id
     }
 
+    /// Version 1.0 has new letters. An answer from an older version keeps its rows, because the ink
+    /// around it must not move. So its letters become smaller if the text needs more rows now.
+    func fitOldAnswers() {
+        guard UserDefaults.standard.integer(forKey: "letters") < 2 else { return }
+        UserDefaults.standard.set(2, forKey: "letters")
+        var sizes: [UUID: Double] = [:]
+        let all = library.documents.flatMap(\.pages).flatMap(\.notes)
+        for (answer, parts) in Dictionary(grouping: all.filter { $0.printed != nil }, by: { $0.printed?.answer }) {
+            guard let answer, let note = parts.first, let printed = note.printed else { continue }
+            let rows = parts.reduce(0) { $0 + ($1.printed?.rows ?? 0) }
+            var size = printed.size
+            while size > 8, NoteStyle.typeset(title: note.title, text: note.text, size: size, width: printed.width).rows > rows { size -= 0.5 }
+            if size < printed.size { sizes[answer] = size }
+        }
+        guard !sizes.isEmpty else { return }
+        for id in library.documents.map(\.id) {
+            library.change(id) { document in
+                for p in document.pages.indices {
+                    for n in document.pages[p].notes.indices {
+                        guard let answer = document.pages[p].notes[n].printed?.answer, let size = sizes[answer] else { continue }
+                        document.pages[p].notes[n].printed?.size = size
+                    }
+                }
+            }
+        }
+        saveLibrary()
+    }
+
     // MARK: Change an answer
 
     /// The parts of an answer, in the order of the pages.

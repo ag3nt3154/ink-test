@@ -60,7 +60,7 @@ struct PencilBar: View {
                 eraser
                 Button { notebook.pencil.mode = .move } label: { icon("lasso", selected: notebook.pencil.mode == .move) }
                     .accessibilityLabel("Move ink")
-                if notebook.library.document.isPDF {
+                if notebook.showsPDF {
                     Button { notebook.pencil.mode = .selectText } label: {
                         icon("text.cursor", selected: notebook.pencil.mode == .selectText)
                     }

@@ -294,7 +294,10 @@ check(desk.document.pages.map(\.id) == ids && desk.document.index == 1, "a page 
 desk[page: ids[0]]?.notes = [AINote(text: "one", x: 0, y: 0)]
 desk[page: ids[0]]?.pictures = [Picture(frame: CGRect(x: 1, y: 2, width: 3, height: 4))]
 desk[page: ids[0]]?.marks = [Mark(kind: .mistake, title: "Sign", text: "Look", area: .zero)]
+desk[page: ids[0]]?.notes[0].printed = .init(rows: 2, size: 16, width: 900)
 let double = desk.duplicate(ids[0])
+check(desk.document.pages[1].notes[0].printed?.answer != desk.document.pages[0].notes[0].printed?.answer
+      && desk.document.pages[1].marks?[0].id != desk.document.pages[0].marks?[0].id, "a copied answer is independent of the first one")
 check(desk.document.pages.count == 4 && desk.document.pages[1].id == double?.copy.id && double?.pictures.count == 1
       && desk.document.pages[1].notes[0].id != desk.document.pages[0].notes[0].id
       && desk.document.pages[1].pictures?[0].id != desk.document.pages[0].pictures?[0].id, "a copy of a page has its own ids")

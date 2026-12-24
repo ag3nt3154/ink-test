@@ -49,3 +49,8 @@ undo each of them. The design is in [the advisor](../design/advisor.md).
 | Protocol version 2: an old app and a new server do not work together | A stream has a different form. The app says that the server is old |
 | No green ink for the user | Green is the pen of the advisor |
 | A two-finger tap is Undo, three fingers are Redo, and a Pencil squeeze starts the circle tool | These are the usual gestures of drawing apps, and the hand stays at the page |
+| Cut leaves a photo on the page if it also cuts ink | The clipboard holds the ink or one photo, and nothing may get lost |
+| A new notebook window goes away after a failed question only if it is empty | The user can write in it while the PC works |
+| Old answers keep their rows and get smaller letters if necessary | The new letters are wider, and the ink around an old answer must not move |
+| A two-finger tap does not count in the first second after a stroke starts | A resting hand can look like a tap |
+| A formula that is much too wide gets more lines | Letters below 75 % of the size are difficult to read |

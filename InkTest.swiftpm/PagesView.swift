@@ -233,6 +233,7 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
     var onPencilSqueeze: (() -> Void)?
     /// A short tap with two or three fingers.
     var onFingerTaps: ((Int) -> Void)?
+    private var lastStroke = Date.distantPast
     var onTapMark: ((UUID, UUID, UIView) -> Void)?
     var onChangePicture: ((UUID, UUID, CGRect?) -> Void)?
     /// The answers that Claude writes now on a page.
@@ -382,7 +383,8 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
     }
 
     @objc private func fingersTapped(_ tap: UITapGestureRecognizer) {
-        if !isWriting { onFingerTaps?(tap.numberOfTouchesRequired) }
+        // A resting hand can look like a tap directly after a stroke.
+        if !isWriting, Date().timeIntervalSince(lastStroke) > 1 { onFingerTaps?(tap.numberOfTouchesRequired) }
     }
 
     /// The Pencil is on a page now.
@@ -449,6 +451,7 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         page.onInkChange = { [weak self] in self?.onInkChange?(id) }
         page.onToolStart = { [weak self] in
             guard let self else { return }
+            lastStroke = Date()
             // Only one page at a time has selected text.
             for other in live.values where other.id != id && other.selector.selected != nil { other.selector.clear() }
             // A resting hand must not move the page while the Pencil writes.

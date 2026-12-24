@@ -249,7 +249,16 @@ struct Library: Codable, Equatable {
         copy.id = UUID()
         copy.created = Date()
         copy.bookmarked = nil
-        for n in copy.notes.indices { copy.notes[n].id = UUID() }
+        // A change of one answer must not change its copy.
+        var answers: [UUID: UUID] = [:]
+        for n in copy.notes.indices {
+            copy.notes[n].id = UUID()
+            guard let old = copy.notes[n].printed?.answer else { continue }
+            let new = answers[old] ?? UUID()
+            answers[old] = new
+            copy.notes[n].printed?.answer = new
+        }
+        for m in copy.marks?.indices ?? 0..<0 { copy.marks?[m].id = UUID() }
         var files: [UUID: UUID] = [:]
         for p in copy.pictures?.indices ?? 0..<0 {
             let new = UUID()

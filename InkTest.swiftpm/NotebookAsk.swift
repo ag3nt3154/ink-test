@@ -92,7 +92,8 @@ extension Notebook {
                         return (row, card.title, card.text)
                     }, on: target)
                     if let window, let title = cards[0].title { nameWindow(window, title) }
-                } else if let window {
+                } else if let window, isEmpty(window) {
+                    // The user can already have written in the new notebook. Then it stays.
                     deleteDocument(window)
                 }
                 if let problem, !stopped, !(problem is CancellationError) { message = problem.localizedDescription }
@@ -101,11 +102,23 @@ extension Notebook {
         }
     }
 
+    /// The document has no ink, answers or pictures.
+    func isEmpty(_ id: UUID) -> Bool {
+        saveNow()
+        return library[document: id]?.pages.allSatisfy {
+            $0.notes.isEmpty && ($0.pictures ?? []).isEmpty && ink(of: $0.id).strokes.isEmpty
+        } ?? false
+    }
+
     /// The words that arrived stay on the page.
     func stopAsking() { askTask?.cancel() }
 
     func ready() -> Bool {
-        if !connection.isComplete { needsConnection = true }
+        if !connection.isComplete {
+            needsConnection = true
+        } else if asking {
+            message = "The advisor still writes an answer. Wait for the end, or tap Stop."
+        }
         return connection.isComplete && !asking
     }
 

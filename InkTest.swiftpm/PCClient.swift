@@ -158,6 +158,8 @@ struct PCClient {
         for try await event in ask(question) {
             if case .text(let part) = event { result += part }
         }
+        // The stream of a stopped task ends with no error, but its text is not complete.
+        try Task.checkCancellation()
         return result
     }
 

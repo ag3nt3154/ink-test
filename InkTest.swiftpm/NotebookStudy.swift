@@ -146,11 +146,17 @@ extension Notebook {
         defer { reading = false }
         // The document on the screen is first. Some pages at a time are sufficient.
         let first = [library.document] + library.windows(of: library.document)
-        for page in (first + library.documents).flatMap(\.pages).filter(\.needsReading).prefix(12) {
+        for page in (first + library.documents).flatMap(\.pages).filter(mustRead).prefix(12) {
             // Do not disturb an answer that the user waits for.
-            guard learner.reads, !asking, library[page: page.id]?.needsReading == true else { continue }
+            guard learner.reads, !asking, let now = library[page: page.id], mustRead(now) else { continue }
             do { try await read(page.id) } catch { return }
         }
+    }
+
+    /// Pages from an older version of the app have ink, but no date of it.
+    private func mustRead(_ page: Page) -> Bool {
+        page.needsReading || page.written == nil && page.transcript == nil
+            && FileManager.default.fileExists(atPath: inkURL(page.id).path)
     }
 
     /// Changes the handwriting of a page to text.
@@ -159,7 +165,7 @@ extension Notebook {
         let content = readable(page)
         let ink = content.ink.strokes
         guard !ink.isEmpty else {
-            library[page: id]?.transcript = nil
+            library[page: id]?.transcript = ""
             library[page: id]?.transcribed = page.written
             return
         }
@@ -167,6 +173,7 @@ extension Notebook {
             mode: .transcribe, image: PageRenderer.png(content, area: page.rect, scale: PictureScale.best(for: page.size))
         )
         let text = try await connection.client.text(question)
+        guard library[page: id] != nil else { return } // The user deleted the page.
         // The page can have newer ink now. Then it is read again.
         library[page: id]?.transcript = text
         library[page: id]?.transcribed = page.written
@@ -191,8 +198,14 @@ extension Notebook {
         let (model, effort) = (self.model, self.effort)
         askTask = Task {
             var guide: UUID?
+            var card: LiveCard?
             defer {
-                if let page = guide.flatMap({ library[document: $0]?.pages.last }) { showLive([], on: page.id) }
+                if let page = guide.flatMap({ library[document: $0]?.pages.last }) {
+                    showLive([], on: page.id)
+                    // After a stop or an error, the words that arrived stay.
+                    if let card, !card.text.isEmpty { printAnswers([(card.row, card.title, card.text)], on: page.id) }
+                }
+                if let guide, isEmpty(guide) { deleteDocument(guide) }
                 progress = nil
                 asking = false
                 askTask = nil
@@ -232,7 +245,6 @@ extension Notebook {
                     let row = rowAtEnd(of: page)
                     return (page, row == 0 ? 0 : row + 1)
                 }
-                var card: LiveCard?
                 if let place = end() { showLive([LiveCard(row: place.row)], on: place.page.id) }
                 var shown = Date.distantPast
                 for try await event in connection.client.ask(question) {
@@ -254,9 +266,6 @@ extension Notebook {
                     }
                     shown = Date()
                     showLive(card.map { [$0] } ?? [], on: place.page.id, follow: true)
-                }
-                if Task.isCancelled, let card, !card.text.isEmpty, let place = end() {
-                    printAnswers([(card.row, card.title, card.text)], on: place.page.id)
                 }
             } catch is CancellationError {
             } catch {
@@ -293,6 +302,7 @@ extension Notebook {
 
     private func addTurn(_ turn: ChatTurn, to document: UUID? = nil) {
         let id = document ?? library.current
+        guard library[document: id] != nil else { return }
         library.change(id) { $0.chat = Array((($0.chat ?? []) + [turn]).suffix(200)) }
         documentChanged(id)
         saveLibrary()
@@ -300,6 +310,7 @@ extension Notebook {
 
     func clearChat() {
         chatTask?.cancel()
+        draft.text = ""
         library.document.chat = nil
         documentChanged(library.current)
         saveLibrary()
@@ -317,7 +328,8 @@ extension Notebook {
         guard let page = topic.flatMap({ library[page: $0.page] }) ?? library[page: focusPage.id] else { return }
         let document = library.current
         let history = chat.suffix(16).map { PCClient.Message(role: $0.byUser ? "user" : "advisor", text: $0.text) }
-        addTurn(ChatTurn(byUser: true, text: text, page: page.id))
+        let turn = ChatTurn(byUser: true, text: text, page: page.id)
+        addTurn(turn)
         let area = topic?.area ?? page.rect
         let scale = PictureScale.best(for: area.size)
         var question = self.question(.chat, page: page, content: readable(page), area: area, scale: scale, picked: topic != nil)
@@ -352,7 +364,9 @@ extension Notebook {
             } catch {
                 problem = error
             }
-            if !answer.isEmpty { addTurn(ChatTurn(byUser: false, text: answer, page: page.id), to: document) }
+            // The user can delete the conversation during the answer.
+            let isThere = library[document: document]?.chat?.contains { $0.id == turn.id } == true
+            if !answer.isEmpty, isThere { addTurn(ChatTurn(byUser: false, text: answer, page: page.id), to: document) }
             chatting = false
             draft.text = ""
             if let problem, !Task.isCancelled { message = problem.localizedDescription }

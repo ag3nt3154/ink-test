@@ -70,7 +70,7 @@ final class Notebook: NSObject, ObservableObject {
     @Published var pencil = Pencil.load() {
         didSet {
             views.forEach { $0.tool = pencil.tool }
-            view.selectsText = pencil.mode == .selectText
+            showSelecting()
             pencil.save()
             cancelPicking()
         }
@@ -119,6 +119,7 @@ final class Notebook: NSObject, ObservableObject {
     override init() {
         super.init()
         loadLibrary()
+        fitOldAnswers()
         connect(view)
         showDocument()
         #if targetEnvironment(simulator)
@@ -372,7 +373,7 @@ final class Notebook: NSObject, ObservableObject {
 
     private func showDocument() {
         // A notebook has no printed text.
-        if !library.document.isPDF, pencil.mode == .selectText { pencil.mode = .write }
+        if !showsPDF, pencil.mode == .selectText { pencil.mode = .write }
         view.show(pages.map(\.id), index: index, size: pages[0].size)
         activeView = view
         showWindows()
@@ -571,6 +572,16 @@ final class Notebook: NSObject, ObservableObject {
         return shown.flatMap(library.windows).filter { $0.window?.open == true }
     }
 
+    /// A PDF is on one side of the screen.
+    var showsPDF: Bool { library.document.isPDF || library.companion.flatMap { library[document: $0] }?.isPDF == true }
+
+    /// Only a PDF has printed text to select. In a notebook the Pencil writes.
+    private func showSelecting() {
+        let on = pencil.mode == .selectText
+        view.selectsText = on && library.document.isPDF
+        for (id, view) in windowViews { view.selectsText = on && library[document: id]?.isPDF == true }
+    }
+
     /// Makes the views of the open windows and of the document at the side, and removes the others.
     private func showWindows() {
         let open = visibleWindows + (library.companion.flatMap { library[document: $0] }.map { [$0] } ?? [])
@@ -586,6 +597,7 @@ final class Notebook: NSObject, ObservableObject {
             new.show(document.pages.map(\.id), index: document.index, size: document.pages[0].size)
         }
         windowOrder = windowOrder.filter { windowViews[$0] != nil }
+        showSelecting()
         updateUndo()
     }
 
@@ -813,7 +825,8 @@ final class Notebook: NSObject, ObservableObject {
 
     private static let inkType = "com.apple.drawing"
 
-    /// Copies ink and a picture of it. If the area has only AI notes, it copies their text.
+    /// Copies ink and a picture of it. If the area has only AI notes, it copies their text,
+    /// and if it has only a photo, it copies the photo.
     /// The result is false if there was nothing to copy.
     @discardableResult
     func copy(_ area: CGRect, on id: UUID) -> Bool {
@@ -830,6 +843,9 @@ final class Notebook: NSObject, ObservableObject {
             ]])
         } else if !notes.isEmpty {
             UIPasteboard.general.string = notes.map(\.fullText).joined(separator: "\n\n")
+        } else if let picture = library[page: id]?.pictures?.last(where: { Selection.includes($0.frame, in: area) }),
+                  let image = UIImage(contentsOfFile: pictureURL(picture.id).path) {
+            UIPasteboard.general.image = image
         } else {
             message = "There is nothing to copy here."
             return false
@@ -838,15 +854,20 @@ final class Notebook: NSObject, ObservableObject {
     }
 
     func cut(_ area: CGRect, on id: UUID) {
-        if copy(area, on: id) { erase(area, on: id) }
+        guard let page = library[page: id], copy(area, on: id) else { return }
+        // Copy takes the ink or one photo. The other photos stay on the page, so that nothing is lost.
+        let onlyPicture = !page.notes.contains { Selection.includes($0.frame, in: area) }
+            && !ink(of: id).strokes.contains { Selection.includes($0.renderBounds, in: area) }
+        let photo = onlyPicture ? page.pictures?.last { Selection.includes($0.frame, in: area) }?.id : nil
+        erase(area, on: id) { $0 == photo }
     }
 
-    /// Removes the ink and the AI notes in the area.
-    func erase(_ area: CGRect, on id: UUID) {
+    /// Removes the ink, the AI notes and the pictures in the area.
+    func erase(_ area: CGRect, on id: UUID, picture isIncluded: (UUID) -> Bool = { _ in true }) {
         let all = ink(of: id).strokes
         let strokes = all.filter { !Selection.includes($0.renderBounds, in: area) }
         let notes = (library[page: id]?.notes ?? []).filter { Selection.includes($0.frame, in: area) }
-        let pictures = library[page: id]?.pictures?.contains { Selection.includes($0.frame, in: area) } == true
+        let pictures = library[page: id]?.pictures?.contains { isIncluded($0.id) && Selection.includes($0.frame, in: area) } == true
         guard strokes.count < all.count || !notes.isEmpty || pictures else {
             message = "There is nothing to delete here."
             return
@@ -856,7 +877,7 @@ final class Notebook: NSObject, ObservableObject {
         var state = PageState(page, ink: PKDrawing(strokes: strokes))
         state.notes.removeAll { gone.contains($0.id) }
         state.marks.removeAll { Selection.includes($0.area, in: area) }
-        state.pictures.removeAll { Selection.includes($0.frame, in: area) }
+        state.pictures.removeAll { isIncluded($0.id) && Selection.includes($0.frame, in: area) }
         apply([id: state])
     }
 

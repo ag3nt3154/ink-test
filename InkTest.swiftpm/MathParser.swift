@@ -37,7 +37,7 @@ struct MathParser {
     private var tokens: [Token] = []
     private var i = 0
     private var depth = 0
-    private static let deepest = 60 // A strange formula must not fill the stack.
+    private static let deepest = 120 // A strange formula must not fill the stack.
 
     static func parse(_ source: String) -> MathNode {
         var parser = MathParser()
@@ -152,15 +152,15 @@ struct MathParser {
             } else if token == .letter("'") {
                 var primes = ""
                 while next == .letter("'") { primes += "′"; i += 1 }
-                sup = .row([sup, .symbol(primes, .ord)].compactMap { $0 })
+                sup = sup.map { Self.join($0, .symbol(primes, .ord)) } ?? .row([.symbol(primes, .ord)])
             } else if token == .sup {
                 i += 1
                 let new = argument(letters)
-                sup = sup.map { .row([$0, new]) } ?? new
+                sup = sup.map { Self.join($0, new) } ?? new
             } else if token == .sub {
                 i += 1
                 let new = argument(letters)
-                sub = sub.map { .row([$0, new]) } ?? new
+                sub = sub.map { Self.join($0, new) } ?? new
             } else {
                 break
             }
@@ -170,6 +170,12 @@ struct MathParser {
             return .stack(.brace(inside, above: above), above: above ? sup : nil, below: above ? nil : sub)
         }
         return .scripts(base, sup: sup, sub: sub)
+    }
+
+    /// One flat row, because a long chain of powers must not make a deep tree.
+    private static func join(_ old: MathNode, _ new: MathNode) -> MathNode {
+        if case .row(let nodes) = old { return .row(nodes + [new]) }
+        return .row([old, new])
     }
 
     /// One token, or all in the curly brackets.
@@ -225,6 +231,9 @@ struct MathParser {
     private mutating func atom(_ letters: MathNode.Letters) -> MathNode? {
         guard let token = next else { return nil }
         i += 1
+        depth += 1
+        defer { depth -= 1 }
+        if depth > Self.deepest { return nil }
         switch token {
         case .open:
             i -= 1

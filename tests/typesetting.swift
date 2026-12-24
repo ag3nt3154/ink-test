@@ -65,7 +65,8 @@ func typesetTests(_ arguments: [String]) throws {
     check(abs(box("-b").width - box("{-}b").width) < 0.01 && box("a-b").width > box("ab").width + 10, "a sign has less space than a minus")
     check(MathLayout.pieces("a = b + c", size: 16, color: color).count == 3, "a line can end after a relation")
     for bad in ["", "{", "}", "^", "_", "x^", #"\frac"#, #"\frac{a"#, #"\left("#, #"\right)"#, #"\begin{matrix} a & b"#, #"\end{matrix}"#, #"\sqrt["#, "&", #"\\"#,
-                #"\unknown{x}"#, "\\", String(repeating: "{", count: 5000), String(repeating: #"\frac{1}{"#, count: 300), "x''^2_3", #"\left\{ a \right."#,
+                #"\unknown{x}"#, "\\", String(repeating: "{", count: 5000), String(repeating: #"\frac{1}{"#, count: 300), String(repeating: #"\hat"#, count: 20_000), "x" + String(repeating: "^1", count: 20_000), String(repeating: #"\sqrt"#, count: 20_000),
+                "x''^2_3", #"\left\{ a \right."#,
                 "日本 é 🙂", #"\not\in"#, #"\big"#, #"\hat{}"#, #"\text{"#] {
         let result = box(bad)
         check(result.width.isFinite && result.height.isFinite, "a strange formula is safe: \(bad.prefix(24))")

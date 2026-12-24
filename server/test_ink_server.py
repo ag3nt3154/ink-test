@@ -1,5 +1,6 @@
 import base64
 import json
+import queue
 import struct
 import threading
 import time
@@ -224,6 +225,30 @@ def test_notes_are_the_same_for_each_division_of_the_text():
         parts = read(*[answer[i:i + size] for i in range(0, len(answer), size)])
         assert texts(parts) == texts(whole)
         assert [e for e in parts if e["type"] != "text"] == [e for e in whole if e["type"] != "text"]
+
+
+def test_a_title_can_contain_an_angle_bracket():
+    answer = '<note title="Case n > 1" box="1, 2, 3, 4">\nYes\n</note>'
+    whole = [{"type": "note", "title": "Case n > 1", "box": [1, 2, 3, 4], "kind": None}, {"type": "text", "text": "Yes"}, {"type": "end"}]
+    assert read(answer) == whole
+    for size in (1, 5, 17):
+        parts = read(*[answer[i:i + size] for i in range(0, len(answer), size)])
+        assert parts[0] == whole[0] and texts(parts) == ["Yes"]
+
+
+def test_a_long_thought_still_gives_signs_of_life():
+    now = [0.0]
+    lines = queue.Queue()
+    thought = json.dumps({"type": "stream_event", "event": {"delta": {"type": "thinking_delta", "thinking": "hm"}}})
+    for line in [thought] * 40 + [json.dumps({"type": "result", "result": "x"})]:
+        lines.put(line)
+
+    def clock():
+        now[0] += 0.1
+        return now[0]
+    events = list(advisor.ClaudeCode(start=None, clock=clock).events(lines, "opus"))
+    assert 3 <= events.count({"wait": True}) <= 10
+    assert events[-2:] == [{"text": "x"}, {"model": "opus"}]
 
 
 def test_no_tag_is_visible_and_none_is_silent():

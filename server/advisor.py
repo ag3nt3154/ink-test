@@ -226,7 +226,7 @@ class NoteReader:
     """Changes the text of Claude, which comes in pieces, to events for the app:
     note (with title, box, kind), text, end, remember."""
 
-    TAGS = re.compile(r"<(note|mark)\b([^>]*)>|</(note|mark)\s*>|<remember>|</remember>|<none\s*/?>")
+    TAGS = re.compile(r'<(note|mark)\b((?:[^>"]|"[^"]*")*)>|</(note|mark)\s*>|<remember>|</remember>|<none\s*/?>')
     STARTS = ("<note", "<mark", "</note", "</mark", "<remember>", "</remember>", "<none")
 
     def __init__(self):
@@ -263,8 +263,9 @@ class NoteReader:
         yield from self._close()
 
     def _can_be_tag(self, text):
+        ends = ">" in re.sub(r'"[^"]*("|$)', "", text)  # A title can also contain this sign.
         return len(text) < 600 and any(
-            start.startswith(text) or (text.startswith(start) and ">" not in text) for start in self.STARTS)
+            start.startswith(text) or (text.startswith(start) and not ends) for start in self.STARTS)
 
     def _tag(self, match):
         tag = match.group(0)
@@ -402,15 +403,23 @@ class ClaudeCode:
                 process.kill()
 
     def events(self, lines, model):
-        end = self.clock() + AI_TIMEOUT
+        last = self.clock()
+        end = last + AI_TIMEOUT
         wrote = False
         while True:
             try:
                 line = lines.get(timeout=1)
             except queue.Empty:
-                if self.clock() > end:
-                    raise AIError("Claude Code took too long. Try a smaller area or a lower effort.") from None
+                line = ""
+            now = self.clock()
+            if now > end:
+                raise AIError("Claude Code took too long. Try a smaller area or a lower effort.")
+            # Claude can think for a long time. The app must know that the PC still works, and
+            # the server sees only when it writes that the app went away.
+            if line == "" or now - last >= 1:
+                last = now
                 yield {"wait": True}
+            if line == "":
                 continue
             if line is None:
                 raise AIError("Claude Code stopped with no answer. Run `claude` on the PC to see if it is signed in.")
