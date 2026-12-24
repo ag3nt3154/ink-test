@@ -251,8 +251,13 @@ extension Notebook {
     private func turn() {
         Task {
             try? await Task.sleep(for: .seconds(1))
+            // The simulator does not turn on request, so only the window turns. The screenshot is on its side.
             let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
-            scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+            guard let window = scene?.windows.first else { return }
+            let size = window.bounds.size
+            window.transform = CGAffineTransform(rotationAngle: .pi / 2)
+            window.bounds = CGRect(x: 0, y: 0, width: size.height, height: size.width)
+            window.center = CGPoint(x: size.width / 2, y: size.height / 2)
         }
     }
 

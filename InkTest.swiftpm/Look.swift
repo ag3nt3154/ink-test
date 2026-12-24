@@ -101,7 +101,7 @@ struct MarkCard: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Look.advisor)
             TypesetView(title: mark.title, text: mark.text)
-            HStack {
+            HStack(spacing: 18) {
                 Button("Discuss", systemImage: "bubble.left.and.text.bubble.right") { run(.discuss) }
                 Button("Put on page", systemImage: "text.append") { run(.put) }
                 Spacer()

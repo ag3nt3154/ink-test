@@ -480,6 +480,10 @@ final class Notebook: NSObject, ObservableObject {
     func setCompanion(_ id: UUID?) {
         saveNow()
         library.companion = id == library.current ? nil : id
+        // The second document needs the space, so the small notebooks become dots.
+        if library.companion != nil {
+            for window in visibleWindows { library.change(window.id) { $0.window?.open = false } }
+        }
         cancelPicking()
         showWindows()
         saveLibrary()
