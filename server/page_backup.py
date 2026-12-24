@@ -2,6 +2,7 @@
 
 notebook.json               lists of pages and documents, also of those that the user deleted
 pages/<id>/                 page.json (notes), ink.pkdrawing, page.pdf
+pages/<id>/pictures/        pictures that the user put on the page
 pages/<id>/versions/<time>/ older copies
 documents/<id>/             document.json (name, page order), source.pdf of an imported PDF
 pdf/<name>/Page 001.pdf     readable copies
@@ -88,11 +89,14 @@ class Backup:
         folder = self._folder(page_id)
         if not (folder / "page.json").exists():
             raise PageNotFound("This page is not in the backup.")
-        return json.loads((folder / "page.json").read_text("utf-8")), (folder / "ink.pkdrawing").read_bytes()
+        return json.loads((folder / "page.json").read_text("utf-8")), (folder / "ink.pkdrawing").read_bytes(), {
+            path.stem: path.read_bytes() for path in sorted((folder / "pictures").glob("*.jpg"))}
 
     @guarded
-    def save_page(self, page_id, page, ink, pdf):
+    def save_page(self, page_id, page, ink, pdf, pictures=None):
         folder = self._folder(page_id)
+        for name in pictures or {}:
+            self._folder(name)  # The name becomes a file name.
         # The parent must exist: if the drive is missing, do not make a folder in a wrong place.
         self.root.mkdir(exist_ok=True)
         folder.mkdir(parents=True, exist_ok=True)
@@ -100,6 +104,10 @@ class Backup:
         self._keep_version(folder, new)
         for name, data in zip(FILES, new):
             write(folder / name, data)
+        # A picture never changes, and it stays after the user removes it, for the older versions.
+        for name, data in (pictures or {}).items():
+            (folder / "pictures").mkdir(exist_ok=True)
+            write(folder / "pictures" / f"{name}.jpg", data)
         index = self._index()
         self._add(index, page_id, "pages", "deleted")
         for path, owner in self._pdf_paths(index).items():

@@ -50,7 +50,7 @@ def versions(backup, page_id):
 def test_a_saved_page_comes_back(backup):
     save(backup, A, b"strokes", [{"text": "x = 6 ✓"}])
     assert backup.pages() == [A]
-    assert backup.load_page(A) == ({"id": A, "notes": [{"text": "x = 6 ✓"}]}, b"strokes")
+    assert backup.load_page(A) == ({"id": A, "notes": [{"text": "x = 6 ✓"}]}, b"strokes", {})
 
 
 def test_pdfs_follow_the_page_order(backup):
@@ -362,3 +362,14 @@ def test_the_list_file_is_written_with_the_first_item(backup):
     (backup.root / "notebook.json").unlink()
     backup.set_order([A], [], [D], [])
     assert json.loads((backup.root / "notebook.json").read_text())["pages"] == [A]
+
+
+def test_pictures_come_back_with_their_page(backup):
+    backup.save_page(A, {"id": A}, b"ink", b"%PDF", {B: b"jpeg"})
+    backup.save_page(A, {"id": A}, b"more ink", b"%PDF")
+    assert backup.load_page(A)[2] == {B: b"jpeg"}
+
+
+def test_a_picture_name_cannot_leave_the_folder(backup):
+    with pytest.raises(BackupError):
+        backup.save_page(A, {"id": A}, b"ink", b"%PDF", {"../../evil": b"x"})
