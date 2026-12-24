@@ -31,7 +31,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           swiftc Library.swift PageGeometry.swift PrintFlow.swift AIOptions.swift BackupQueue.swift MathText.swift Search.swift Learner.swift \
             MathFont.swift MathParser.swift MathLayout.swift Markdown.swift Sketch.swift Typeset.swift \
-            ../tests/main.swift ../tests/typeset.swift -o "$RUNNER_TEMP/logic-tests"
+            ../tests/main.swift ../tests/typesetting.swift -o "$RUNNER_TEMP/logic-tests"
           "$RUNNER_TEMP/logic-tests" Resources "$RUNNER_TEMP/out"
 
       # Fast, and it shows the errors of all files, not only of the first one.

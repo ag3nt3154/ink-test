@@ -147,7 +147,7 @@ final class Notebook: NSObject, ObservableObject {
         view.onChangePicture = { [weak self] in self?.changePicture($0, on: $1, frame: $2) }
         view.liveCards = { [weak self] in self?.live[$0] ?? [] }
         view.printActions = { [weak self] id in
-            func action(_ title: String, _ icon: String, _ look: UIMenuElement.Attributes = [], _ run: @escaping () -> Void) -> UIAction {
+            @MainActor func action(_ title: String, _ icon: String, _ look: UIMenuElement.Attributes = [], _ run: @escaping () -> Void) -> UIAction {
                 UIAction(title: title, image: UIImage(systemName: icon), attributes: look) { _ in run() }
             }
             // A page of the textbook that the answer names.

@@ -227,7 +227,7 @@ extension Notebook {
                 let document = Document(name: "\(source.name) – Study guide")
                 add(document)
                 guide = document.id
-                func end() -> (page: Page, row: Int)? {
+                @MainActor func end() -> (page: Page, row: Int)? {
                     guard let page = library[document: document.id]?.pages.last else { return nil }
                     let row = rowAtEnd(of: page)
                     return (page, row == 0 ? 0 : row + 1)

@@ -379,10 +379,12 @@ extension Notebook {
                     var pencil = Pencil(kind: kind, color: Pencil.Color.allCases[i + j], highlight: Pencil.Color.allCases[i + j])
                     pencil.widths[kind] = width
                     guard let tool = pencil.tool as? PKInkingTool else { continue }
-                    let points = (0..<40).map { n in
-                        PKStrokePoint(location: CGPoint(x: 80 + Double(n) * 6 + Double(j) * 300, y: 130 + Double(i) * 60 + 8 * sin(Double(n) / 3)),
-                                      timeOffset: Double(n) / 40, size: CGSize(width: tool.width, height: tool.width),
-                                      opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+                    let points = (0..<40).map { n -> PKStrokePoint in
+                        let x: Double = 80 + Double(n) * 6 + Double(j) * 300
+                        let y: Double = 130 + Double(i) * 60 + 8 * sin(Double(n) / 3)
+                        return PKStrokePoint(location: CGPoint(x: x, y: y), timeOffset: Double(n) / 40,
+                                             size: CGSize(width: tool.width, height: tool.width),
+                                             opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
                     }
                     strokes.append(PKStroke(ink: tool.ink, path: PKStrokePath(controlPoints: points, creationDate: Date())))
                 }
