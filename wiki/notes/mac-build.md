@@ -2,7 +2,7 @@
 title: Mac builds on GitHub
 description: What to do when GitHub has no free Mac, and how a push starts or cancels a build
 tags: [github-actions, macos-26, runner, queue, rerun, xcodebuild, swift]
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Mac builds on GitHub
@@ -16,6 +16,12 @@ Swift does not compile on the Windows PC, so each check of the app needs a Mac a
   workflow. A push with only `wiki/` or `AGENTS.md` starts no build and cancels none.
 - **The app compiles also after a failed page test** (`!cancelled()` in `build.yml`), so that one
   try shows as many errors as possible.
+- **The disk of the Mac ignores upper and lower case.** `Typeset.swift` and `tests/typeset.swift` in one
+  `swiftc` call made one object file, and the link failed. Give files different names.
+- **The simulator tests run also after a failed logic test**, so one build gives all screenshots. Crash
+  reports (`InkTest*.ips`) and `state-*.txt` (what a frozen app does) are in the artifact.
+- The simulator does not turn to landscape on request. `--landscape` turns only the window, so that
+  screenshot is on its side.
 - `tests/main.swift` is one script. All its top-level names share one space, so a name that is used
   two times stops the build.
 - The simulator test of text select uses simple text only. Pages with two columns or many formulas

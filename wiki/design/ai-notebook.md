@@ -2,9 +2,11 @@
 title: AI notebook design
 description: iPad PencilKit notebook that sends a page picture to a PC server, where Claude Code answers with typed notes on a separate layer
 tags: [PencilKit, PagesView, PrintFlow, ink_server.py, claude-code, structured-output, pairing-code, local-network]
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 # AI notebook design
+
+> Version 1.0 changes parts of this page. Read [the advisor](advisor.md) first.
 
 Agreed on 2026-12-22. For personal use only, not for the App Store.
 
@@ -12,7 +14,7 @@ Agreed on 2026-12-22. For personal use only, not for the App Store.
 
 1. The user writes on a page and taps **Ask** (full page, or a circled area).
 2. The app sends a PNG picture to `server/ink_server.py` on the PC.
-3. The server gives the picture to Claude Code and returns `{"notes": [{"text", "box"}]}`.
+3. The server gives the picture to Claude Code and streams notes in parts (one JSON line for each event).
    `box` is `[x1, y1, x2, y2]` in picture pixels, around the ink that the note answers.
 4. The app prints each note on the lines below the question, or opens a notebook window on a PDF
    page. See [the new AI notes](documents-and-tabs.md). Until version 0.9, notes were cards in the

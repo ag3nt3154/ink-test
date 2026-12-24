@@ -2,9 +2,11 @@
 title: Documents, tabs and PDF import design
 description: Agreed plan for ruled A4 pages, a Copy / Send to AI selection menu, PDF import, tabs, side by side and pasted pictures
 tags: [PencilKit, PDFKit, RuledPaper, UIEditMenuInteraction, tabs, side-by-side, pdf-import, google-drive]
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 # Documents, tabs and PDF import design
+
+> Version 1.0 changes parts of this page. Read [the advisor](advisor.md) first.
 
 Agreed on 2026-12-23. The purpose of the notebook is to help the user learn: read a textbook
 and write notes about it. See also [AI notebook design](ai-notebook.md).

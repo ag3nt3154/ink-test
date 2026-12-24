@@ -2,7 +2,7 @@
 title: Decisions of version 1.0 (the advisor)
 description: What was selected for the advisor version, why, and which earlier decisions it changes
 tags: [decisions, advisor, streaming, typeset, latin-modern-math, cost, privacy, undo]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 # Decisions of version 1.0 (the advisor)
 
@@ -54,3 +54,4 @@ undo each of them. The design is in [the advisor](../design/advisor.md).
 | Old answers keep their rows and get smaller letters if necessary | The new letters are wider, and the ink around an old answer must not move |
 | A two-finger tap does not count in the first second after a stroke starts | A resting hand can look like a tap |
 | A formula that is much too wide gets more lines | Letters below 75 % of the size are difficult to read |
+| The small notebooks become dots when a second document opens | Both documents need the space |

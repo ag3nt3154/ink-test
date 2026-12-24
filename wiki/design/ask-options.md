@@ -2,9 +2,11 @@
 title: Ask, Explain and Continue design
 description: The three ways to use the AI, why each request is a new session, and how the page and the notebook become its context
 tags: [Ask, Explain, Continue, new-session, context, transcription, creationDate, ink_server.py]
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 # Ask, Explain and Continue design
+
+> Version 1.0 changes parts of this page. Read [the advisor](advisor.md) first.
 
 Agreed on 2026-12-23. The notebook helps the user learn, so the AI is a tutor and must not
 solve everything. See also [AI notebook design](ai-notebook.md) and
