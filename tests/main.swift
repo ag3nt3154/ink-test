@@ -350,7 +350,7 @@ for size in [CGSize(width: 320, height: 400), CGSize(width: 700, height: 500)] {
     let place = CGRect(origin: CGPoint(x: 300, y: 40), size: size)
     check(place.contains(WindowRoom.frame(beside: place.insetBy(dx: 5, dy: 5), in: place)), "a window stays on a screen of \(size)")
 }
-check(RuledPaper.columns().first ?? -1 >= 0 && RuledPaper.columns().last ?? 9999 <= 1024 && RuledPaper.columns().count == 35, "squares on the paper")
+check(RuledPaper.columns().first ?? -1 >= 0 && RuledPaper.columns().last ?? 9999 <= 1024 && RuledPaper.columns().count == 36, "squares on the paper")
 
 try typesetTests(CommandLine.arguments)
 

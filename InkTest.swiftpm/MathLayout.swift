@@ -83,11 +83,27 @@ struct MathLayout {
     }
 
     /// The pieces of a formula in a line of text. A line can end after a relation or an operator.
-    static func pieces(_ source: String, size: CGFloat, color: CGColor) -> [MathBox] {
+    static func pieces(_ source: String, size: CGFloat, color: CGColor, display: Bool = false) -> [MathBox] {
+        let style = display ? Style.display : .text
         let layout = MathLayout(size: size, color: color)
         let node = MathParser.parse(source)
-        guard case .row(let nodes) = node else { return [layout.box(node, .text)] }
-        return layout.row(nodes, .text, breaks: true)
+        guard case .row(let nodes) = node else { return [layout.box(node, style)] }
+        return layout.row(nodes, style, breaks: true)
+    }
+
+    /// The lines of a formula that is much too wide for one line.
+    static func lines(_ source: String, size: CGFloat, color: CGColor, most: CGFloat) -> [MathBox] {
+        var lines: [MathBox] = []
+        for piece in pieces(source, size: size, color: color, display: true) {
+            if let last = lines.last, last.width + piece.width <= most {
+                let x = last.width
+                lines[lines.count - 1].add(piece, x: x)
+                lines[lines.count - 1].width = x + piece.width
+            } else {
+                lines.append(piece)
+            }
+        }
+        return lines
     }
 
     private func points(_ style: Style) -> CGFloat { size * style.scale }
@@ -138,7 +154,8 @@ struct MathLayout {
             return result
         case .strike(let inside):
             var result = box(inside, style)
-            result.marks.append(.line(CGPoint(x: 0, y: -result.descent), CGPoint(x: result.width, y: result.ascent), max(0.8, em * 0.05)))
+            let more = em * 0.12
+            result.marks.append(.line(CGPoint(x: -more, y: -result.descent - more), CGPoint(x: result.width + more, y: result.ascent + more), max(0.6, em * 0.035)))
             return result
         case .space(let width): return MathBox(width: width * em)
         }
@@ -166,7 +183,9 @@ struct MathLayout {
         let font = TypeFonts.math(em)
         if text == "′" || text.allSatisfy({ $0 == "′" }), !text.isEmpty, let prime = find("′", font) {
             var result = MathBox()
-            for _ in text { result.add(single(prime, font), x: result.width) }
+            // The sign of this font is high. The place of a power raises it again, so it starts at the line here.
+            let sign = single(prime, font)
+            for _ in text { result.add(sign, x: result.width, y: sign.descent) }
             return result
         }
         if let glyph = find(text, font) { return single(glyph, font) }
@@ -319,6 +338,12 @@ struct MathLayout {
         for (i, node) in nodes.enumerated() {
             if case .space(let width) = node {
                 line.width += width * points(style)
+                // A wide space divides two formulas.
+                if breaks, width >= 1, i + 1 < nodes.count {
+                    result.append(line)
+                    line = MathBox()
+                    last = nil
+                }
                 continue
             }
             if let last { line.width += space(last, kinds[i], style) / 18 * points(style) }

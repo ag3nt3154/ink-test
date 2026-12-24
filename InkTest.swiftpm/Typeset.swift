@@ -320,12 +320,23 @@ struct Typeset {
     // MARK: Formula and sketch
 
     private mutating func formula(_ source: String) {
-        var box = MathLayout.box(source, size: size * 1.05, color: Ink.text, display: true)
         let left = size * 1.2
         let most = look.width - left
-        if box.width > most {
-            box = MathLayout.box(source, size: max(size * 0.45, size * 1.05 * most / box.width * 0.99), color: Ink.text, display: true)
+        func boxes(_ size: CGFloat) -> [MathBox] {
+            let box = MathLayout.box(source, size: size, color: Ink.text, display: true)
+            // Small letters are difficult to read, so a very wide formula gets more lines.
+            return box.width * 0.75 <= most ? [box] : MathLayout.lines(source, size: size, color: Ink.text, most: most)
         }
+        var lines = boxes(size * 1.05)
+        if let widest = lines.map(\.width).max(), widest > most {
+            let smaller = max(size * 0.3, size * 1.05 * most / widest * 0.99)
+            lines = lines.count == 1 ? [MathLayout.box(source, size: smaller, color: Ink.text, display: true)]
+                : MathLayout.lines(source, size: smaller, color: Ink.text, most: most)
+        }
+        for (i, box) in lines.enumerated() { formula(box, left: left, gap: i == 0 ? gap : 0) }
+    }
+
+    private mutating func formula(_ box: MathBox, left: CGFloat, gap: CGFloat) {
         guard box.height > 0 else { return }
         let row = look.row
         let rows = max(1, Int(((box.height + (look.gap > 0 ? 4 : 8)) / row).rounded(.up)))
@@ -394,6 +405,8 @@ struct Typeset {
             let last = next >= set.count
             if last, CGFloat(rows) * row - (first ? 5 : 0) - CGFloat(part.count) * step < 4 { rows += 1 }
             let height = CGFloat(rows) * row
+            // The lines use the full height, so that there is no larger space between two parts.
+            let step = last ? step : max(step, (height - (first ? 5 : 0)) / CGFloat(part.count))
             strips.append(Strip(rows: rows, gap: first ? gap : 0, width: width) { context, p in
                 var panel = CGRect(x: p.x, y: p.y, width: width, height: height)
                 if first { panel = CGRect(x: p.x, y: p.y + 3, width: width, height: height - 3) }
