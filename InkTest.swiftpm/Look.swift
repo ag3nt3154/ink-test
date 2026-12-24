@@ -116,3 +116,10 @@ struct MarkCard: View {
         .background(Color.white)
     }
 }
+
+extension View {
+    /// A sheet as large as a page. iPadOS 17 has only the small size.
+    @ViewBuilder func largeSheet() -> some View {
+        if #available(iOS 18, *) { presentationSizing(.page) } else { self }
+    }
+}

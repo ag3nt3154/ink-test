@@ -49,7 +49,7 @@ private struct NotebookWindow: View {
         let frame = self.frame
         VStack(spacing: 0) {
             header
-            CanvasView(view: view, fingerDraws: fingerDraws)
+            CanvasView(view: view, fingerDraws: fingerDraws).id(ObjectIdentifier(view))
         }
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 14))

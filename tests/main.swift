@@ -355,6 +355,19 @@ for size in [CGSize(width: 320, height: 400), CGSize(width: 700, height: 500)] {
 }
 check(RuledPaper.columns().first ?? -1 >= 0 && RuledPaper.columns().last ?? 9999 <= 1024 && RuledPaper.columns().count == 36, "squares on the paper")
 
+// Code
+func codeParts(_ line: String, _ most: Int) -> [String] { CodeLook.parts(line, most: most).map { (line as NSString).substring(with: $0) } }
+check(codeParts("while a:  # the range", 16) == ["while a:  # the ", "range"], "code breaks between words")
+check(codeParts("    abcdefghijkl", 8) == ["    abcd", "efghijkl"], "a long word in code breaks at the edge")
+check(codeParts("", 8) == [""] && codeParts("short", 8) == ["short"], "short code stays in one line")
+func codeColors(_ line: String, _ language: String) -> Int {
+    var count = 0
+    let text = CodeLook.styled(line, size: 12, language: language)
+    text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { _, _, _ in count += 1 }
+    return count
+}
+check(codeColors("a // b", "python") == 1 && codeColors("a // b", "swift") == 2, "in Python // is not a remark")
+
 // Pictures of a PDF page
 let sheetRect = CGRect(x: 0, y: 0, width: 1024, height: 1448)
 check(PicturePlan.whole(sheetRect, scale: 2).scale == 2, "a page that fills the screen is sharp in one picture")

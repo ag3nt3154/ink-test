@@ -349,6 +349,8 @@ private final class NoteView: UIView, UIGestureRecognizerDelegate {
     }
 }
 
+/// SwiftUI does not replace `view` in a canvas that it already shows. A caller whose view can change
+/// must add `.id(ObjectIdentifier(view))`, or the old and empty view stays on the screen.
 struct CanvasView: UIViewRepresentable {
     let view: PagesView
     let fingerDraws: Bool

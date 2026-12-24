@@ -123,15 +123,21 @@ struct WelcomeView: View {
                 }
                 .padding(16)
                 .background(Look.bar, in: RoundedRectangle(cornerRadius: 14))
-
-                HStack {
-                    Button(notebook.connection.isComplete ? "PC connection is set" : "Connect to the PC", systemImage: "desktopcomputer") { connecting = true }
-                    Spacer()
-                    Button { dismiss() } label: { Text("Start").fontWeight(.semibold).padding(.horizontal, 22).padding(.vertical, 4) }
-                        .buttonStyle(.borderedProminent)
-                }
             }
             .padding(32)
+        }
+        // Always visible, also on a small sheet.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack {
+                Button(notebook.connection.isComplete ? "PC connection is set" : "Connect to the PC", systemImage: "desktopcomputer") { connecting = true }
+                Spacer()
+                Button { dismiss() } label: { Text("Start").fontWeight(.semibold).padding(.horizontal, 22).padding(.vertical, 4) }
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(.horizontal, 32)
+            .padding(.vertical, 16)
+            .background(Color.white)
+            .overlay(alignment: .top) { Divider() }
         }
         .tint(Look.ink)
         .background(Color.white)

@@ -22,7 +22,7 @@ struct Workspace: View {
                     handle(wide, length)
                     VStack(spacing: 0) {
                         header(id)
-                        CanvasView(view: view, fingerDraws: fingerDraws).id(id)
+                        CanvasView(view: view, fingerDraws: fingerDraws).id(ObjectIdentifier(view))
                     }
                 }
             }

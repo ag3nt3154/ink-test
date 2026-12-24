@@ -97,9 +97,9 @@ struct ContentView: View {
         .preferredColorScheme(.light)
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .library: LibraryView(notebook: notebook)
+            case .library: LibraryView(notebook: notebook).largeSheet()
             case .settings: SettingsView(notebook: notebook)
-            case .welcome: WelcomeView(notebook: notebook).interactiveDismissDisabled()
+            case .welcome: WelcomeView(notebook: notebook).largeSheet().interactiveDismissDisabled()
             }
         }
         .sheet(isPresented: $notebook.needsConnection) {

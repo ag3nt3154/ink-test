@@ -50,6 +50,9 @@ undo each of them. The design is in [the advisor](../design/advisor.md).
 | No green ink for the user | Green is the pen of the advisor |
 | A two-finger tap is Undo, three fingers are Redo, and a Pencil squeeze starts the circle tool | These are the usual gestures of drawing apps, and the hand stays at the page |
 | Our own picture layer for PDF pages, not `CATiledLayer` | The tile threads change the screen themselves. That stopped the app when a sheet opened at the same moment (crash report of build 6). Version 0.9 has this fault too |
+| A canvas has the identity of its view, not of its document | SwiftUI kept an old and empty view when the user left a PDF and came back at once. The small notebook was then grey (seen in build 7, also in 0.9) |
+| Library and welcome sheets have the size of a page, and Start is always visible | The small sheet cut off the Start button in portrait |
+| Long code breaks between words. `//` is not a remark in Python | It is easier to read, and `//` is a division there |
 | Cut leaves a photo on the page if it also cuts ink | The clipboard holds the ink or one photo, and nothing may get lost |
 | A new notebook window goes away after a failed question only if it is empty | The user can write in it while the PC works |
 | Old answers keep their rows and get smaller letters if necessary | The new letters are wider, and the ink around an old answer must not move |

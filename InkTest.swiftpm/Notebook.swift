@@ -605,6 +605,9 @@ final class Notebook: NSObject, ObservableObject {
         updateUndo()
     }
 
+    /// For the tests: the views of the windows that really are on the screen with their pages.
+    var filledWindows: Int { windowViews.values.filter { $0.window != nil && !$0.livePages.isEmpty }.count }
+
     func bringToFront(_ id: UUID) {
         windowOrder.removeAll { $0 == id }
         windowOrder.append(id)

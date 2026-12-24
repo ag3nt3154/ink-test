@@ -377,12 +377,7 @@ struct Typeset {
         while source.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { source.removeLast() }
         for line in source {
             let line = CodeLook.styled(line.replacingOccurrences(of: "\t", with: "    "), size: small, language: language)
-            var start = 0
-            repeat {
-                let count = min(most, line.length - start)
-                lines.append(line.attributedSubstring(from: NSRange(location: start, length: count)))
-                start += count
-            } while start < line.length
+            for part in CodeLook.parts(line.string, most: most) { lines.append(line.attributedSubstring(from: part)) }
         }
         guard !lines.isEmpty else { return }
         // Two or three rows together, so that the lines of the code are near each other.
@@ -497,6 +492,22 @@ enum CodeLook {
     private static let string = SketchColor.color(0x9A4A00)
     private static let number = SketchColor.color(0x1B4FA8)
 
+    /// Divides a line that is too long, if possible between two words.
+    static func parts(_ line: String, most: Int) -> [NSRange] {
+        let text = line as NSString
+        var parts: [NSRange] = []
+        var start = 0
+        while text.length - start > most {
+            let space = text.range(of: " ", options: .backwards, range: NSRange(location: start, length: most))
+            // Not in the spaces at the start of the line.
+            let words = text.substring(with: NSRange(location: start, length: space.location == NSNotFound ? 0 : space.location - start))
+            let count = words.trimmingCharacters(in: .whitespaces).isEmpty ? most : words.utf16.count + 1
+            parts.append(NSRange(location: start, length: count))
+            start += count
+        }
+        return parts + [NSRange(location: start, length: text.length - start)]
+    }
+
     static func styled(_ line: String, size: CGFloat, language: String) -> NSAttributedString {
         let result = NSMutableAttributedString(string: line, attributes: TextLook.attributes(size: size, color: Typeset.Ink.text, code: true))
         let c = Array(line)
@@ -507,10 +518,12 @@ enum CodeLook {
             result.addAttribute(TextLook.key(kCTForegroundColorAttributeName), value: color, range: NSRange(location: places[from], length: places[to] - places[from]))
         }
         let hash = ["python", "py", "bash", "sh", "r", "ruby", "yaml", "toml", "julia", ""].contains(language)
+        // In Python, // is a division.
+        let slashes = !hash || language.isEmpty
         var i = 0
         while i < c.count {
             let start = i
-            if hash && c[i] == "#" || c[i] == "/" && i + 1 < c.count && c[i + 1] == "/" || language == "sql" && line.dropFirst(i).hasPrefix("--") {
+            if hash && c[i] == "#" || slashes && c[i] == "/" && i + 1 < c.count && c[i + 1] == "/" || language == "sql" && line.dropFirst(i).hasPrefix("--") {
                 color(i, c.count, Typeset.Ink.quiet)
                 break
             }

@@ -132,7 +132,7 @@ extension Notebook {
             try? await Task.sleep(for: .seconds(6)) // Screenshot of the slide.
             let down = view.scrollForTest(pages: 1).map { "\($0 + 1)" } ?? "none"
             let up = view.scrollForTest(pages: -2).map { "\($0 + 1)" } ?? "none"
-            let scroll = "scroll to \(down), \(up), open page \(index + 1), \(view.zoomOutForTest()) pages on the screen"
+            let scroll = "windows \(filledWindows), scroll to \(down), \(up), open page \(index + 1), \(view.zoomOutForTest()) pages on the screen"
             let widths = "\(Pencil.normalWidth > Pencil.ink.defaultWidth ? "wider" : "not wider"): "
                 + "\(Pencil.normalWidth), normal \(Pencil.ink.defaultWidth), range \(Pencil.ink.validWidthRange)"
             write(Data(widths.utf8), to: .documentsDirectory.appending(path: "pencil-test.txt"))
@@ -343,12 +343,16 @@ extension Notebook {
             openDocument(book.id)
             setCompanion(notes)
             try? await Task.sleep(for: .seconds(2))
+            // The second document must also come back with its page when both change in one moment.
+            swapCompanion()
+            swapCompanion()
+            try? await Task.sleep(for: .seconds(2))
             guard let page = library[document: notes]?.pages[0].id else { return }
             ask(.explain, on: page, area: CGRect(x: 40, y: 50, width: 800, height: 70))
             await waitForAnswer()
             let found = await find("tangent")
             result("companion \(library.companion == notes), strokes \(ink(of: page).strokes.count), notes \(library[page: page]?.notes.count ?? 0), "
-                + "found \(found.count > 2 && found.contains { $0.snippet.contains("tangent") })", "split")
+                + "side \(filledWindows), found \(found.count > 2 && found.contains { $0.snippet.contains("tangent") })", "split")
         }
     }
 
