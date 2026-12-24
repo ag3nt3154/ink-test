@@ -36,8 +36,8 @@ Details of the build (2026-12-23):
   app reads `notebook.json` of version 0.7 one time and leaves it as a copy.
 - **A PDF page is fitted at the top of our fixed page.** Ink positions, selection and note
   placement stay the same. A wide slide leaves space with lines below it.
-- `PDFTiles` (a `CATiledLayer`) draws only the visible part of a PDF page, because one sharp
-  picture at full zoom needs about 200 MB.
+- `PDFPicture` draws the full page, and at a large zoom only the visible part, because one sharp
+  picture at full zoom needs about 200 MB. A `CATiledLayer` [stopped the app](../notes/screen-faults.md).
 - **Only PDF pages with ink or notes have files and a backup.** A textbook can have 800 pages.
   The PC gets the PDF file one time.
 - AI notes avoid the printed text (`PDFSheet.textLines`), then cover text if there is no other

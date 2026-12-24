@@ -2,12 +2,12 @@
 title: The advisor - product design of version 1.0
 description: The AI as an advisor beside the user - live answers on the page, margin marks, a conversation panel, real math and sketches, and study tools
 tags: [advisor, streaming, typeset, latex, markdown, sketch, watch, marks, panel, split-view, navigator, quiz, ink_server.py]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 # The advisor: product design of version 1.0
 
 The user gave full autonomy on 2026-12-24, also over earlier decisions, and tests only the finished
-app. Branch: `feature/advisor`. It builds on `feature/new-ai-notes`. Status: in progress.
+app. Branch: `feature/advisor`. It builds on `feature/new-ai-notes`. Status: built, waits for the iPad test.
 The reasons are in [the decisions of version 1.0](../decisions/advisor-decisions.md).
 
 **Goal:** the AI is like a senior engineer or a PhD advisor who sits beside the user, sees the page
@@ -26,7 +26,8 @@ and the textbook, and guides more than it solves.
    answer can be put on the page.
 6. **Context:** page text of the textbook, its contents list, the best pages for the question, the text of
    other notebook pages, and what the advisor knows about the learner.
-7. **Two documents side by side.** Claude then sees both.
+7. **Two documents side by side.** Claude then sees both. The small notebook windows become dots,
+   because the second document needs the space.
 8. **Navigator:** page pictures, contents, bookmarks, and a list of all AI notes.
 9. **Search** in names, textbooks, handwriting and AI notes.
 10. **Writing tools:** pen, pencil, highlighter, widths, more colors, move tool, paper styles, pictures.
