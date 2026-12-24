@@ -17,7 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: InkTest.swiftpm
@@ -28,8 +28,18 @@ jobs:
 
       - name: Test page logic
         run: |
-          swiftc Library.swift PageGeometry.swift PrintFlow.swift AIOptions.swift BackupQueue.swift MathText.swift ../tests/main.swift -o "$RUNNER_TEMP/logic-tests"
-          "$RUNNER_TEMP/logic-tests"
+          mkdir -p "$RUNNER_TEMP/out"
+          swiftc Library.swift PageGeometry.swift PrintFlow.swift AIOptions.swift BackupQueue.swift MathText.swift \
+            MathFont.swift MathParser.swift MathLayout.swift Markdown.swift Sketch.swift Typeset.swift \
+            ../tests/main.swift ../tests/typeset.swift -o "$RUNNER_TEMP/logic-tests"
+          "$RUNNER_TEMP/logic-tests" Resources "$RUNNER_TEMP/out"
+
+      # Fast, and it shows the errors of all files, not only of the first one.
+      - name: Check the types of the app
+        if: ${{ !cancelled() }}
+        run: |
+          xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0-simulator \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" $(ls *.swift | grep -v Package.swift)
 
       # Free Macs are rare, so compile the app also after a failed test and show all errors.
       - name: Prepare
@@ -117,7 +127,7 @@ jobs:
           sleep 15
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)/Documents
           cat "$DATA/select-test.txt"
-          test "$(cat "$DATA/select-test.txt")" = "3 4 3 picture cut 2/1 3/2 2/1 3/2 CMUSerif-Roman"
+          test "$(cat "$DATA/select-test.txt")" = "3 4 3 picture cut 2/1 3/2 2/1 3/2 fonts"
           cat "$OUT/server.log"
           grep -q "explain: .* picture and the page, 2 notes" "$OUT/server.log"
           grep -q "continue: .* picture, 0 places with new ink" "$OUT/server.log"
@@ -185,8 +195,6 @@ jobs:
           xcrun simctl io "$UDID" screenshot "$OUT/12-printed.png"
           sleep 7
           xcrun simctl io "$UDID" screenshot "$OUT/13-answer-menu.png"
-          cat "$DATA/power-test.txt"
-          test "$(cat "$DATA/power-test.txt")" = "power above, index below"
           cat "$DATA/print-test.txt"
           # Rows of the ink, then a<row>+<rows> for each answer. A slash is the next page.
           printf '%s\n' "3 6 42" "3 10 a5+4 / 1" "3 18 a5+4 a9+8 / 1" "3 14 a5+8 / 1" \

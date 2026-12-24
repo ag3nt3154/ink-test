@@ -202,7 +202,9 @@ func tail(_ row: Int) -> CGRect { CGRect(x: 200, y: a4.top(row) + 14, width: 20,
 check(a4.next(below: word(4).maxY) == 5 && a4.next(below: tail(4).maxY) == 5, "the next line, also below a tail")
 check(a4.next(below: 0) == 0, "the first line of an empty page")
 func flow(_ rows: Int, _ row: Int, _ items: [CGRect]) -> PrintFlow {
-    PrintFlow(rows: rows, at: row, on: PageGeometry.size, items: items)
+    // The title holds the first line of the text.
+    let blocks = [min(rows, 2)] + Array(repeating: 1, count: max(0, rows - 2))
+    return PrintFlow(blocks: blocks, at: row, on: PageGeometry.size, items: items)
 }
 let calm = flow(3, 5, [word(4), word(8), word(9)])
 check(calm.pieces == [.init(page: 0, row: 5, count: 3)] && calm.moves.isEmpty && calm.pushed == 0,
@@ -229,6 +231,8 @@ check(long.moves[1]?.page == 1 && abs(word(end - 3).minY + (long.moves[1]?.dy ??
 check(flow(3, end, [word(end - 1)]).pieces == [.init(page: 1, row: 0, count: 3)], "a title is not alone at the page end")
 check(flow(3, end + 1, []).pieces == [.init(page: 1, row: 0, count: 3)], "an answer after the last line")
 check(flow(2 * a4.count, 0, []).pieces.count == 2, "a very long answer fills pages")
+let picture = PrintFlow(blocks: [2, 1, 6, 1], at: end - 4, on: PageGeometry.size, items: [])
+check(picture.pieces == [.init(page: 0, row: end - 4, count: 3), .init(page: 1, row: 0, count: 7)], "a sketch is not divided")
 var stays = true
 for rows in 1...60 {
     for row in 0...a4.count {
@@ -278,5 +282,7 @@ let badBoxes: [[Double]] = [[1, 2, 3], [5, 5, 5, 5], [9, 9, 1, 1], [.nan, 0, 1, 
 for box in badBoxes {
     check(PictureScale.pageRect(box: box, area: area, scale: 2) == nil, "bad box \(box) is refused")
 }
+
+try typesetTests(CommandLine.arguments)
 
 exit(failures == 0 ? 0 : 1)

@@ -207,7 +207,7 @@ struct NoteEditor: View {
                 Divider()
                 TextEditor(text: $text)
             }
-                .font(Font(NoteStyle.font))
+                .font(.system(.body, design: .serif))
                 .padding()
                 .navigationTitle("AI note")
                 .navigationBarTitleDisplayMode(.inline)

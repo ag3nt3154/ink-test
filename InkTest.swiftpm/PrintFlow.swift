@@ -43,18 +43,23 @@ struct PrintFlow: Equatable {
     /// How many rows the writing on page 0 moved down.
     private(set) var pushed = 0
 
-    init(rows needed: Int, at row: Int, on size: CGSize, items: [CGRect]) {
+    /// `blocks` are the heights of the parts of the answer, in rows. A formula or a sketch is one
+    /// part, and it is never on two pages.
+    init(blocks: [Int], at row: Int, on size: CGSize, items: [CGRect]) {
         let rows = Rows(size)
         let below = items.indices.filter { items[$0].midY > rows.top(row) }
 
-        var (page, next, left) = (0, row, needed)
-        // Do not leave a title alone at the end of a page.
-        if rows.count - row < min(needed, 2) { (page, next) = (1, 0) }
-        while left > 0 {
-            let count = min(left, rows.count - next)
-            pieces.append(Piece(page: page, row: next, count: count))
-            (left, next) = (left - count, next + count)
-            if left > 0 { (page, next) = (page + 1, 0) }
+        var (page, next) = (0, row)
+        // A part that is higher than a page is divided, because there is no better place.
+        let blocks = blocks.flatMap { Array(repeating: rows.count, count: $0 / rows.count) + [$0 % rows.count] }.filter { $0 > 0 }
+        for block in blocks {
+            if next + block > rows.count { (page, next) = (page + 1, 0) }
+            if let last = pieces.last, last.page == page, last.row + last.count == next {
+                pieces[pieces.count - 1].count += block
+            } else {
+                pieces.append(Piece(page: page, row: next, count: block))
+            }
+            next += block
         }
 
         // Free rows below the question are used first.

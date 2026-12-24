@@ -55,19 +55,19 @@ extension Notebook {
         let left = Self.left(page.size)
         let width = Double(page.size.width) - left - (left < 40 ? 10 : 40)
         let size = NoteStyle.fontSize
-        // How the title and the text fill the rows.
+        // The heights of the parts of all answers.
+        var blocks: [Int] = []
         var waiting = answers.map { answer -> AINote in
             let title = answer.title.flatMap { $0.isEmpty ? nil : $0 }
-            let count = NoteStyle.rows(title: title, text: answer.text, size: size, width: width).count
+            let layout = NoteStyle.typeset(title: title, text: answer.text, size: size, width: width)
+            blocks += layout.rows == 0 ? [1] : layout.blocks
             return AINote(title: title, text: answer.text, x: left, y: 0,
-                          printed: .init(rows: max(1, count), size: size, width: width))
+                          printed: .init(rows: max(1, layout.rows), size: size, width: width))
         }
         let old = state(id, states)
         let strokes = old.ink?.strokes ?? []
         let items = strokes.map(\.renderBounds) + old.notes.map { $0.block.insetBy(dx: 0, dy: 1) }
-        let flow = PrintFlow(
-            rows: waiting.reduce(0) { $0 + ($1.printed?.rows ?? 0) }, at: row, on: page.size, items: items
-        )
+        let flow = PrintFlow(blocks: blocks, at: row, on: page.size, items: items)
 
         // The pages that get something. More pages are added if necessary.
         var ids = [id]
