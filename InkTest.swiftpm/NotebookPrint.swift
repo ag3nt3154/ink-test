@@ -3,32 +3,52 @@ import PencilKit
 /// Prints the answers on the lines of a notebook page, below the question.
 extension Notebook {
     /// The space at the left of an answer.
-    private static func left(_ size: CGSize) -> Double { size.width < PageGeometry.size.width ? 10 : 40 }
+    static func left(_ size: CGSize) -> Double { size.width < PageGeometry.size.width ? 10 : 40 }
 
-    /// Each answer goes to the next line below its question. All of it is one undo step.
-    func printAnswers(_ answers: [PCClient.Answer], on page: Page, area: CGRect, scale: Double, picked: Bool) {
+    /// The width that an answer has on a page of this size.
+    static func answerWidth(_ size: CGSize) -> Double {
+        let start = Self.left(size)
+        return Double(size.width) - start - (start < 40 ? 10 : 40)
+    }
+
+    /// The place of an answer: the next line below its question.
+    func row(for box: [Double]?, on page: Page, area: CGRect, scale: Double, picked: Bool) -> Int {
         let ink = self.ink(of: page.id).strokes.map(\.renderBounds)
         let rows = Rows(page.size)
-        var groups: [Int: [(title: String?, text: String)]] = [:]
-        for answer in answers {
-            // The question is what the user circled, or else the ink that Claude names.
-            let anchor = picked ? area : PictureScale.pageRect(box: answer.box, area: area, scale: scale) ?? area
-            let question = ink.filter { Selection.includes($0, in: anchor) }.map(\.maxY).max()
-            groups[after(page.notes, rows.next(below: question ?? anchor.maxY), rows), default: []]
-                .append((answer.title, answer.text))
-        }
+        // The question is what the user circled, or else the ink that Claude names.
+        let anchor = picked ? area : box.flatMap { PictureScale.pageRect(box: $0, area: area, scale: scale) } ?? area
+        let question = ink.filter { Selection.includes($0, in: anchor) }.map(\.maxY).max()
+        // Without a place, the answer goes below all writing.
+        let last = ink.map(\.maxY).max()
+        let bottom = question ?? (anchor == page.rect ? last ?? 0 : anchor.maxY)
+        return after(page.notes, rows.next(below: bottom), rows)
+    }
+
+    /// The first free row after everything on the page.
+    func rowAtEnd(of page: Page) -> Int {
+        let rows = Rows(page.size)
+        let ink = self.ink(of: page.id).strokes.map(\.renderBounds.maxY).max() ?? 0
+        let last = max(ink, page.pictures?.map(\.frame.maxY).max() ?? 0)
+        return max(last > 0 ? rows.next(below: last) : 0, page.notes.map { rows.row(at: $0.block.maxY - 1) + 1 }.max() ?? 0)
+    }
+
+    /// The place of the live answer. It is the same as the place where the answer is printed.
+    static func liveFrame(_ text: Typeset, row: Int, on size: CGSize) -> CGRect {
+        CGRect(
+            x: Self.left(size), y: Rows(size).top(row), width: max(120, text.width + NoteStyle.printLeft + 6),
+            height: CGFloat(max(1, text.rows)) * Rows.height
+        )
+    }
+
+    /// All answers are one undo step.
+    func printAnswers(_ answers: [(row: Int, title: String?, text: String)], on id: UUID) {
+        guard !answers.isEmpty else { return }
+        let groups = Dictionary(grouping: answers, by: { $0.row })
         var states: [UUID: PageState] = [:]
         // From the bottom to the top, so that an answer does not move the place of the next one.
         for (row, group) in groups.sorted(by: { $0.key > $1.key }) {
-            insert(group, on: page.id, row: row, &states)
+            insert(group.map { ($0.title, $0.text) }, on: id, row: row, &states)
         }
-        apply(states)
-    }
-
-    func printAnswers(_ answers: [(title: String?, text: String)], on id: UUID, row: Int) {
-        guard !answers.isEmpty else { return }
-        var states: [UUID: PageState] = [:]
-        insert(answers, on: id, row: row, &states)
         apply(states)
     }
 
@@ -44,8 +64,11 @@ extension Notebook {
         return row
     }
 
+    /// The present content of a page, always with its ink.
     private func state(_ id: UUID, _ states: [UUID: PageState]) -> PageState {
-        PageState(ink: states[id]?.ink ?? ink(of: id), notes: states[id]?.notes ?? library[page: id]?.notes ?? [])
+        var state = states[id] ?? PageState(library[page: id] ?? Page())
+        if state.ink == nil { state.ink = ink(of: id) }
+        return state
     }
 
     private func insert(
@@ -53,7 +76,7 @@ extension Notebook {
     ) {
         guard let page = library[page: id] else { return }
         let left = Self.left(page.size)
-        let width = Double(page.size.width) - left - (left < 40 ? 10 : 40)
+        let width = Self.answerWidth(page.size)
         let size = NoteStyle.fontSize
         // The heights of the parts of all answers.
         var blocks: [Int] = []
@@ -66,7 +89,7 @@ extension Notebook {
         }
         let old = state(id, states)
         let strokes = old.ink?.strokes ?? []
-        let items = strokes.map(\.renderBounds) + old.notes.map { $0.block.insetBy(dx: 0, dy: 1) }
+        let items = strokes.map(\.renderBounds) + old.notes.map { $0.block.insetBy(dx: 0, dy: 1) } + old.pictures.map(\.frame)
         let flow = PrintFlow(blocks: blocks, at: row, on: page.size, items: items)
 
         // The pages that get something. More pages are added if necessary.
@@ -79,6 +102,8 @@ extension Notebook {
         if !flow.moves.isEmpty {
             ink[0] = []
             new[0].notes = []
+            new[0].pictures = []
+            new[0].marks = []
             for (i, var stroke) in strokes.enumerated() {
                 let move = flow.moves[i]
                 if let move { stroke.transform = stroke.transform.concatenating(.init(translationX: 0, y: move.dy)) }
@@ -88,6 +113,17 @@ extension Notebook {
                 let move = flow.moves[strokes.count + i]
                 note.y += Double(move?.dy ?? 0)
                 new[move?.page ?? 0].notes.append(note)
+            }
+            for (i, var picture) in old.pictures.enumerated() {
+                let move = flow.moves[strokes.count + old.notes.count + i]
+                picture.frame.origin.y += move?.dy ?? 0
+                new[move?.page ?? 0].pictures.append(picture)
+            }
+            for var mark in old.marks {
+                // A mark goes with the ink that it is about.
+                let move = strokes.firstIndex { Selection.includes($0.renderBounds, in: mark.area) }.flatMap { flow.moves[$0] }
+                mark.area.origin.y += move?.dy ?? 0
+                new[move?.page ?? 0].marks.append(mark)
             }
         }
 
@@ -113,7 +149,8 @@ extension Notebook {
         for (i, id) in ids.enumerated() {
             // Ink that did not change stays as it is, and so do the undo steps of far pages.
             let changed = !flow.moves.isEmpty || states[id]?.ink != nil
-            states[id] = PageState(ink: changed ? PKDrawing(strokes: ink[i]) : nil, notes: new[i].notes)
+            new[i].ink = changed ? PKDrawing(strokes: ink[i]) : nil
+            states[id] = new[i]
         }
     }
 
@@ -124,7 +161,7 @@ extension Notebook {
         if document.pages.indices.contains(i + 1) {
             let next = document.pages[i + 1]
             let state = self.state(next.id, states)
-            if next.pdfPage == nil, state.notes.isEmpty, state.ink?.strokes.isEmpty != false { return next.id }
+            if next.pdfPage == nil, state.notes.isEmpty, state.pictures.isEmpty, state.ink?.strokes.isEmpty != false { return next.id }
         }
         let page = Page(small: document.pages[i].small)
         library.change(document.id) {
@@ -134,7 +171,7 @@ extension Notebook {
         documentChanged(document.id)
         pageChanged(page.id)
         let ids = library[document: document.id]?.pages.map(\.id) ?? []
-        if document.id == library.current { view.update(ids) } else { windowViews[document.id]?.update(ids) }
+        view(of: document.id)?.update(ids)
         return page.id
     }
 
@@ -152,11 +189,11 @@ extension Notebook {
     func changeAnswer(_ id: UUID, _ change: (inout AINote.Printed) -> Void) {
         var states: [UUID: PageState] = [:]
         for part in parts(of: id) {
-            var notes = states[part.page]?.notes ?? library[page: part.page]?.notes ?? []
-            guard let i = notes.firstIndex(where: { $0.id == part.note.id }), var printed = notes[i].printed else { continue }
+            guard var state = states[part.page] ?? library[page: part.page].map({ PageState($0) }),
+                  let i = state.notes.firstIndex(where: { $0.id == part.note.id }), var printed = state.notes[i].printed else { continue }
             change(&printed)
-            notes[i].printed = printed
-            states[part.page] = PageState(notes: notes)
+            state.notes[i].printed = printed
+            states[part.page] = state
         }
         apply(states)
     }
@@ -184,18 +221,21 @@ extension Notebook {
             new.notes.removeAll { $0.id == note.id }
             let pushed = CGFloat(note.printed?.pushed ?? 0) * Rows.height
             guard pushed > 0 else {
-                states[id] = PageState(ink: states[id]?.ink, notes: new.notes)
+                new.ink = states[id]?.ink // The ink does not change.
+                states[id] = new
                 continue
             }
             let end = note.block.maxY
-            let strokes = (new.ink?.strokes ?? []).map { stroke -> PKStroke in
+            new.ink = PKDrawing(strokes: (new.ink?.strokes ?? []).map { stroke -> PKStroke in
                 guard stroke.renderBounds.midY > end else { return stroke }
                 var stroke = stroke
                 stroke.transform = stroke.transform.concatenating(.init(translationX: 0, y: -pushed))
                 return stroke
-            }
+            })
             for i in new.notes.indices where new.notes[i].block.midY > end { new.notes[i].y -= Double(pushed) }
-            states[id] = PageState(ink: PKDrawing(strokes: strokes), notes: new.notes)
+            for i in new.pictures.indices where new.pictures[i].frame.midY > end { new.pictures[i].frame.origin.y -= pushed }
+            for i in new.marks.indices where new.marks[i].area.midY > end { new.marks[i].area.origin.y -= pushed }
+            states[id] = new
         }
     }
 }

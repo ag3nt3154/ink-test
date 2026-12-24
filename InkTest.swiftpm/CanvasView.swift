@@ -13,22 +13,48 @@ final class PaperView: UIView {
         isUserInteractionEnabled = false
     }
 
-    func show(_ sheet: PDFSheet?) {
+    func show(_ sheet: PDFSheet?, _ paper: Paper = .ruled) {
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
         lines = []
         // One plain layer for each line stays sharp at each zoom and needs almost no memory.
-        for y in RuledPaper.lines(bounds.size, below: sheet?.rect) {
+        let rows = RuledPaper.lines(bounds.size, below: sheet?.rect)
+        func add(_ frame: CGRect) -> CALayer {
             let line = CALayer()
-            line.frame = CGRect(x: 0, y: y, width: bounds.width, height: 1)
+            line.frame = frame
             line.backgroundColor = Self.lineColor.cgColor
             layer.addSublayer(line)
-            lines.append(line)
+            return line
+        }
+        if paper == .ruled || paper == .grid {
+            lines = rows.map { add(CGRect(x: 0, y: $0, width: bounds.width, height: 1)) }
+        }
+        if let top = rows.first, let bottom = rows.last {
+            let columns = RuledPaper.columns(bounds.size)
+            if paper == .grid { for x in columns { _ = add(CGRect(x: x, y: top, width: 1, height: bottom - top)) } }
+            if paper == .dots { layer.addSublayer(dots(rows, columns)) }
         }
         if let sheet {
             let tiles = PDFTiles(sheet: sheet)
             layer.addSublayer(tiles)
             tiles.setNeedsDisplay()
         }
+    }
+
+    /// The system copies one dot to all places.
+    private func dots(_ rows: [CGFloat], _ columns: [CGFloat]) -> CALayer {
+        let dot = CALayer()
+        dot.frame = CGRect(x: columns[0] - 1.3, y: rows[0] - 1.3, width: 2.6, height: 2.6)
+        dot.cornerRadius = 1.3
+        dot.backgroundColor = UIColor(red: 0.62, green: 0.70, blue: 0.80, alpha: 1).cgColor
+        func copies(_ layer: CALayer, _ count: Int, _ x: CGFloat, _ y: CGFloat) -> CALayer {
+            let all = CAReplicatorLayer()
+            all.frame = bounds
+            all.instanceCount = count
+            all.instanceTransform = CATransform3DMakeTranslation(x, y, 0)
+            all.addSublayer(layer)
+            return all
+        }
+        return copies(copies(dot, columns.count, RuledPaper.spacing, 0), rows.count, 0, RuledPaper.spacing)
     }
 
     func zoomChanged(to zoom: CGFloat) {
@@ -62,11 +88,14 @@ final class AreaPicker: UIView, UIEditMenuInteractionDelegate {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = UIColor.systemBlue.withAlphaComponent(0.05)
-        line.strokeColor = UIColor.systemBlue.cgColor
-        line.fillColor = UIColor.systemBlue.withAlphaComponent(0.1).cgColor
+        let green = UIColor(cgColor: Typeset.Ink.advisor)
+        backgroundColor = green.withAlphaComponent(0.035)
+        line.strokeColor = green.cgColor
+        line.fillColor = green.withAlphaComponent(0.09).cgColor
         line.lineWidth = 3
-        line.lineDashPattern = [10, 6]
+        line.lineCap = .round
+        line.lineJoin = .round
+        line.lineDashPattern = [8, 7]
         layer.addSublayer(line)
         addInteraction(menu)
     }
@@ -224,6 +253,22 @@ final class NotesLayer: UIView {
     var onMove: ((UUID, CGPoint) -> Void)?
     var onTap: ((UUID) -> Void)?
     var onTapDot: ((UUID) -> Void)?
+    var onTapMark: ((UUID, UIView) -> Void)?
+    private var lines: [CALayer] = []
+
+    func showMarks(_ marks: [Mark]) {
+        subviews.filter { $0 is MarkView }.forEach { $0.removeFromSuperview() }
+        lines.forEach { $0.removeFromSuperlayer() }
+        lines = marks.map { MarkView.line(for: $0) }
+        lines.forEach(layer.addSublayer)
+        var last = -CGFloat.infinity
+        for mark in marks.sorted(by: { $0.area.midY < $1.area.midY }) {
+            // Signs for the same line are one below the other.
+            let y = max(mark.area.midY, last + 34)
+            last = y
+            addSubview(MarkView(mark, at: min(y, bounds.height - 24), on: bounds.size) { [weak self] in self?.onTapMark?(mark.id, $0) })
+        }
+    }
 
     func showDots(_ dots: [PageDot]) {
         subviews.filter { $0 is DotView }.forEach { $0.removeFromSuperview() }

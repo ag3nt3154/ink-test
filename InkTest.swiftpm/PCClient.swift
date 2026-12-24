@@ -3,11 +3,27 @@ import Security
 
 /// Talks to `server/ink_server.py` on the PC.
 struct PCClient {
-    struct Answer: Decodable {
-        /// An old server does not send it.
+    /// A note, or a mark if it has a kind.
+    struct Answer: Equatable {
+        var title: String?
+        var text = ""
+        var box: [Double]?
+        var kind: String?
+    }
+
+    /// What arrives while Claude writes.
+    enum Event: Equatable {
+        case note(Answer), text(String), end, remember(String), done(model: String)
+    }
+
+    private struct Line: Decodable {
+        let type: String
         let title: String?
-        let text: String
-        let box: [Double]
+        let text: String?
+        let box: [Double]?
+        let kind: String?
+        let model: String?
+        let error: String?
     }
 
     enum Failure: LocalizedError {
@@ -25,29 +41,48 @@ struct PCClient {
         }
     }
 
-    struct Reply: Decodable {
-        let notes: [Answer]
-        /// The exact model that wrote the notes. An old server does not send it.
-        let model: String?
+    enum Mode: String, Encodable {
+        case ask, explain, hint, check, quiz, `continue`, watch, chat, summary, transcribe
     }
 
-    enum Mode: String, Encodable {
-        case ask, explain, `continue`
+    struct Text: Encodable, Equatable {
+        enum Kind: String, Encodable { case textbook, notebook }
+
+        var name: String?
+        let number: Int
+        let text: String
+        let kind: Kind
+    }
+
+    struct Message: Encodable {
+        let role: String
+        let text: String
     }
 
     struct Question: Encodable {
         let mode: Mode
-        let image: Data
+        /// Only a study guide has no picture.
+        var image: Data?
         /// The full page, and the place of `image` on it.
         var page: Data?
         var area: [Double]?
         /// Places of new ink in `image`. Nil if the page had no answer before.
         var newInk: [[Double]]?
-        /// The PDF page of a notebook window, and the part of it that the window is about.
+        /// The PDF page beside the notes, and the part of it that a notebook window is about.
         var book: Data?
         var bookArea: [Double]?
         /// Printed text that the user selected in `image`.
         var text: String?
+        /// What the user typed.
+        var prompt: String?
+        var style: String?
+        var learner: String?
+        var facts: [String]?
+        /// Such as "the textbook X, page 3 of 80".
+        var document: String?
+        var contents: String?
+        var pages: [Text]?
+        var history: [Message]?
         var model: String?
         var effort: String?
     }
@@ -64,13 +99,66 @@ struct PCClient {
     @discardableResult
     func check() async throws -> AIOptions? {
         let data = try await send("health", body: nil, timeout: 10)
-        return try? JSONDecoder().decode(AIOptions.self, from: data)
+        let options = try? JSONDecoder().decode(AIOptions.self, from: data)
+        guard options?.version ?? 1 >= Self.version else { throw Failure.refused("The ink server on the PC is old. Stop it and start it again.") }
+        return options
     }
 
-    func ask(_ question: Question) async throws -> Reply {
-        let body = try JSONEncoder().encode(question)
-        let data = try await send("ask", body: body, timeout: 180)
-        return try decode(Reply.self, data)
+    /// The server sends the answer in lines since this version.
+    private static let version = 2
+
+    /// Gives the answer piece by piece. The server stops Claude if the task is cancelled.
+    func ask(_ question: Question) -> AsyncThrowingStream<Event, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    // The server sends a sign of life each second.
+                    var request = try self.request("ask", timeout: 60)
+                    request.httpMethod = "POST"
+                    request.httpBody = try JSONEncoder().encode(question)
+                    let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+                    do {
+                        (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    } catch let error as URLError where error.code != .cancelled {
+                        throw Failure.notReached(error.localizedDescription)
+                    }
+                    if (response as? HTTPURLResponse)?.statusCode != 200 {
+                        var data = Data()
+                        for try await byte in bytes { data.append(byte) }
+                        try check(response, data)
+                    }
+                    var done = false
+                    for try await line in bytes.lines {
+                        guard let line = try? JSONDecoder().decode(Line.self, from: Data(line.utf8)) else { continue }
+                        switch line.type {
+                        case "note": continuation.yield(.note(Answer(title: line.title, box: line.box, kind: line.kind)))
+                        case "text": continuation.yield(.text(line.text ?? ""))
+                        case "end": continuation.yield(.end)
+                        case "remember": continuation.yield(.remember(line.text ?? ""))
+                        case "error": throw Failure.refused(line.error ?? "The advisor gave no answer.")
+                        case "done":
+                            done = true
+                            continuation.yield(.done(model: line.model ?? ""))
+                        default: break
+                        }
+                    }
+                    guard done else { throw Failure.refused("The connection stopped before the end of the answer.") }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// The complete text, for work in the background.
+    func text(_ question: Question) async throws -> String {
+        var result = ""
+        for try await event in ask(question) {
+            if case .text(let part) = event { result += part }
+        }
+        return result
     }
 
     // MARK: Backup
@@ -78,12 +166,14 @@ struct PCClient {
     struct PageCopy: Decodable {
         let page: Page
         let ink: Data
+        let pictures: [String: Data]?
     }
 
     private struct PageUpload: Encodable {
         let page: Page
         let ink: Data
         let pdf: Data
+        let pictures: [String: Data]
     }
 
     private struct PageOrder: Encodable {
@@ -143,8 +233,8 @@ struct PCClient {
         try decode(PageCopy.self, try await send("backup/\(id.uuidString)", body: nil, timeout: 60))
     }
 
-    func backUp(_ page: Page, ink: Data, pdf: Data) async throws {
-        let body = try JSONEncoder().encode(PageUpload(page: page, ink: ink, pdf: pdf))
+    func backUp(_ page: Page, ink: Data, pdf: Data, pictures: [String: Data]) async throws {
+        let body = try JSONEncoder().encode(PageUpload(page: page, ink: ink, pdf: pdf, pictures: pictures))
         _ = try await send("backup/\(page.id.uuidString)", body: body, timeout: 60)
     }
 

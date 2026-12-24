@@ -29,6 +29,13 @@ enum RuledPaper {
         return Array(stride(from: first * spacing, through: size.height - spacing, by: spacing))
     }
 
+    /// The lines from the top to the bottom on paper with squares.
+    static func columns(_ size: CGSize = PageGeometry.size) -> [CGFloat] {
+        // The same space at the left and at the right.
+        let first = (size.width.truncatingRemainder(dividingBy: spacing)) / 2
+        return Array(stride(from: first, through: size.width, by: spacing))
+    }
+
     /// The height of a line on the page. If it is less than one pixel, some lines are not drawn.
     static func thickness(zoom: CGFloat, pixelsPerPoint: CGFloat) -> CGFloat {
         max(1, 1.01 / (zoom * pixelsPerPoint))
@@ -178,5 +185,33 @@ enum PictureScale {
             width: (box[2] - box[0]) / scale, height: (box[3] - box[1]) / scale
         ).intersection(area)
         return rect.isNull ? nil : rect
+    }
+}
+
+enum WindowRoom {
+    /// The place for a new window beside a part of a page, so that the user can still read this part.
+    static func frame(beside part: CGRect, in place: CGRect) -> CGRect {
+        let space: CGFloat = 12
+        let part = part.intersection(place)
+        let width = min(460, max(300, place.width * 0.48), place.width - 2 * space)
+        let height = min(620, max(260, place.height * 0.6), place.height - 2 * space)
+        func inside(_ x: CGFloat, _ y: CGFloat, _ height: CGFloat = height) -> CGRect {
+            CGRect(
+                x: min(max(place.minX + space, x), place.maxX - space - width),
+                y: min(max(place.minY + space, y), place.maxY - space - height), width: width, height: height
+            )
+        }
+        guard !part.isNull else { return inside(place.maxX, place.minY) }
+        if place.maxX - part.maxX >= width + 2 * space { return inside(part.maxX + space, part.minY) }
+        if part.minX - place.minX >= width + 2 * space { return inside(part.minX - space - width, part.minY) }
+        let below = place.maxY - part.maxY - 2 * space
+        let above = part.minY - place.minY - 2 * space
+        if max(below, above) >= 230 {
+            let high = min(height, max(below, above))
+            return below >= above || below >= height ? inside(part.midX - width / 2, part.maxY + space, high)
+                : inside(part.midX - width / 2, part.minY - space - high, high)
+        }
+        // A large part leaves no free place. The lower right corner covers the least.
+        return inside(place.maxX, place.maxY)
     }
 }

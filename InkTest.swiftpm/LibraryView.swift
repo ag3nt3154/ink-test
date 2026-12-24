@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// The open documents. It is visible only if there is more than one, to save space.
@@ -16,7 +17,7 @@ struct TabStrip: View {
             .onAppear { scroll.scrollTo(notebook.library.current) }
             .onChange(of: notebook.library.current) { _, id in withAnimation { scroll.scrollTo(id) } }
         }
-        .background(Color(white: 0.95))
+        .background(Look.bar)
     }
 
     private func tab(_ document: Document) -> some View {
@@ -34,37 +35,64 @@ struct TabStrip: View {
                 .padding(6)
         }
         .font(.subheadline)
-        .foregroundStyle(isOpen ? Color.primary : Color.secondary)
+        .foregroundStyle(isOpen ? Look.ink : Color.secondary)
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .padding(.vertical, 3)
         .background(isOpen ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+        .contextMenu {
+            if !isOpen {
+                Button("Show beside the open document", systemImage: "rectangle.split.2x1") { notebook.setCompanion(document.id) }
+            }
+            Button("Close", systemImage: "xmark") { notebook.closeTab(document.id) }
+        }
     }
 }
 
-/// The list of all documents, where the user makes, imports, renames and deletes them.
+/// All documents with their first pages, and the search in everything.
 struct LibraryView: View {
     @ObservedObject var notebook: Notebook
     @State private var importing = false
     @State private var renaming: Document?
     @State private var newName = ""
     @State private var deleting: Document?
+    @State private var words: String
+    @State private var found: [Notebook.Found]?
     @Environment(\.dismiss) private var dismiss
+
+    init(notebook: Notebook, words: String = "") {
+        self.notebook = notebook
+        _words = State(initialValue: words)
+    }
+
+    private var documents: [Document] {
+        notebook.library.listed.sorted { ($0.opened ?? $0.created) > ($1.opened ?? $1.created) }
+    }
 
     var body: some View {
         NavigationStack {
-            List(notebook.library.listed) { document in
-                row(document)
+            ScrollView {
+                if words.count > 1 { results } else { covers }
             }
-            .navigationTitle("Documents")
+            .background(Look.desk)
+            .searchable(text: $words, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search names, textbooks, handwriting and AI notes")
+            .task(id: words) {
+                found = nil
+                guard words.count > 1 else { return }
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                let new = await notebook.find(words)
+                if !Task.isCancelled { found = new }
+            }
+            .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("New notebook") {
+                    Button("New notebook", systemImage: "square.and.pencil") {
                         notebook.addNotebook()
                         dismiss()
                     }
-                    Button("Import PDF") { importing = true }
+                    Button("Import PDF", systemImage: "square.and.arrow.down") { importing = true }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
@@ -77,6 +105,7 @@ struct LibraryView: View {
                 }
             }
         }
+        .tint(Look.ink)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
             switch result {
             case .success(let url):
@@ -103,30 +132,104 @@ struct LibraryView: View {
         }
     }
 
-    private func row(_ document: Document) -> some View {
+    // MARK: Covers
+
+    private var covers: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 24, alignment: .bottom)], spacing: 28) {
+            ForEach(documents) { cover($0) }
+        }
+        .padding(24)
+    }
+
+    private func cover(_ document: Document) -> some View {
         Button {
             notebook.openDocument(document.id)
             dismiss()
         } label: {
-            HStack {
-                Label(document.name, systemImage: document.icon)
-                Spacer()
-                Text(document.pages.count == 1 ? "1 page" : "\(document.pages.count) pages")
+            VStack(alignment: .leading, spacing: 8) {
+                PagePicture(notebook: notebook, page: document.pages[0], width: 200)
+                    .overlay(alignment: .leading) {
+                        // The back of a notebook. A PDF is only paper.
+                        if !document.isPDF { Look.ink.frame(width: 9).clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 3)) }
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Look.line))
+                    .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(document.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                    HStack(spacing: 4) {
+                        Image(systemName: document.icon)
+                        Text(document.pages.count == 1 ? "1 page" : "\(document.pages.count) pages")
+                    }
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
             }
         }
-        .foregroundStyle(.primary)
-        .swipeActions { actions(document) }
-        .contextMenu { actions(document) }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if document.id != notebook.library.current {
+                Button("Show beside the open document", systemImage: "rectangle.split.2x1") {
+                    notebook.setCompanion(document.id)
+                    dismiss()
+                }
+            }
+            Button("Rename", systemImage: "pencil") {
+                newName = document.name
+                renaming = document
+            }
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = document }
+        }
     }
 
-    @ViewBuilder
-    private func actions(_ document: Document) -> some View {
-        Button("Delete", systemImage: "trash", role: .destructive) { deleting = document }
-        Button("Rename", systemImage: "pencil") {
-            newName = document.name
-            renaming = document
+    // MARK: Search
+
+    @ViewBuilder private var results: some View {
+        if let found {
+            if found.isEmpty {
+                ContentUnavailableView.search(text: words).padding(.top, 60)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(found) { hit in
+                        Button {
+                            if let page = hit.page { notebook.showPage(page) } else { notebook.openDocument(hit.document.id) }
+                            dismiss()
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Image(systemName: hit.document.icon).foregroundStyle(Look.ink)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(hit.document.name).fontWeight(.semibold)
+                                        if hit.number > 0 { Text("Page \(hit.number)").foregroundStyle(.secondary) }
+                                    }
+                                    Text(marked(hit.snippet)).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Divider()
+                    }
+                }
+                .padding(.horizontal, 20)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                .padding(20)
+            }
+        } else {
+            ProgressView().padding(.top, 80)
         }
+    }
+
+    /// The found words are bold.
+    private func marked(_ text: String) -> AttributedString {
+        var result = AttributedString(text)
+        if let range = result.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) {
+            result[range].font = .callout.bold()
+            result[range].foregroundColor = Look.ink
+        }
+        return result
     }
 }
 

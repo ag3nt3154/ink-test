@@ -1,34 +1,107 @@
+import PhotosUI
 import SwiftUI
 
 struct ContentView: View {
     @StateObject private var notebook = Notebook()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("finger-draws") private var fingerDraws = false
-    @AppStorage(NoteStyle.sizeKey) private var noteSize = Int(NoteStyle.fontSize)
+    @AppStorage("navigator") private var navigator = false
     @State private var confirmDelete = false
-    @State private var showLibrary = false
     @State private var goToPage = false
     @State private var pageNumber = ""
-    @State private var pdf: SharedFile?
+    @State private var shared: SharedFile?
+    @State private var pickPhoto = false
+    @State private var photo: PhotosPickerItem?
+    @State private var width: CGFloat = 1000
 
+    enum Sheet: String, Identifiable {
+        case library, settings, welcome
+        var id: String { rawValue }
+    }
+
+    @State private var sheet = Sheet.first
+
+    // The compiler needs too much time for all of this in one expression.
     var body: some View {
+        withAlerts
+            .onChange(of: notebook.panelOpen) { _, open in
+                // A narrow screen has space for only one of them.
+                if open, width < 1000 { navigator = false }
+            }
+            .onChange(of: navigator) { _, open in
+                if open, width < 1000 { notebook.panelOpen = false }
+            }
+            .onChange(of: sheet) { old, _ in
+                if old == .welcome { UserDefaults.standard.set(true, forKey: "welcomed") }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // The system can stop the app at any time after it leaves the screen.
+                if phase != .active { notebook.saveNow() }
+                if phase == .active {
+                    notebook.loadOptions()
+                    notebook.backupSoon(after: 1)
+                }
+                if phase == .background { notebook.backupInBackground() }
+            }
+            .task {
+                notebook.loadOptions()
+                notebook.backupSoon(after: 1)
+            }
+            .background { shortcuts }
+    }
+
+    private var screen: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if notebook.library.tabs.count > 1 { TabStrip(notebook: notebook) }
-                CanvasView(view: notebook.view, fingerDraws: fingerDraws)
-                    .overlay { WindowsView(notebook: notebook, fingerDraws: fingerDraws) }
-                    .overlay { PencilBar(notebook: notebook).padding(.bottom, 12) }
-            }
-                .ignoresSafeArea(edges: .bottom)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    pageButtons
-                    title
-                    askButtons
+                HStack(spacing: 0) {
+                    if navigator {
+                        NavigatorView(notebook: notebook).frame(width: 264).transition(.move(edge: .leading))
+                        Divider()
+                    }
+                    Workspace(notebook: notebook, fingerDraws: fingerDraws)
+                        .overlay { PencilBar(notebook: notebook).padding(.bottom, 12) }
+                        .overlay(alignment: .top) { status }
+                    if notebook.panelOpen {
+                        Divider()
+                        AdvisorPanel(notebook: notebook)
+                            .frame(width: min(400, max(320, width * 0.36)))
+                            .transition(.move(edge: .trailing))
+                    }
                 }
+            }
+            .animation(.snappy(duration: 0.25), value: notebook.panelOpen)
+            .animation(.snappy(duration: 0.25), value: navigator)
+            .background {
+                GeometryReader { area in
+                    Color.clear
+                        .onAppear { width = area.size.width }
+                        .onChange(of: area.size.width) { _, new in width = new }
+                }
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Color.white, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                pageButtons
+                title
+                askButtons
+            }
         }
+    }
+
+    private var withSheets: some View {
+        screen
+        .tint(Look.ink)
         .preferredColorScheme(.light)
-        .sheet(isPresented: $showLibrary) { LibraryView(notebook: notebook) }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .library: LibraryView(notebook: notebook)
+            case .settings: SettingsView(notebook: notebook)
+            case .welcome: WelcomeView(notebook: notebook).interactiveDismissDisabled()
+            }
+        }
         .sheet(isPresented: $notebook.needsConnection) {
             ConnectionView(connection: notebook.connection) { notebook.connection = $0 }
         }
@@ -39,7 +112,23 @@ struct ContentView: View {
                 notebook.deleteNote(note.id)
             }
         }
-        .sheet(item: $pdf) { ShareSheet(url: $0.url) }
+        .sheet(item: $shared) { ShareSheet(url: $0.url) }
+        .photosPicker(isPresented: $pickPhoto, selection: $photo, matching: .images)
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            photo = nil
+            Task {
+                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
+                    notebook.message = "The app could not read this picture."
+                    return
+                }
+                notebook.addPicture(image)
+            }
+        }
+    }
+
+    private var withAlerts: some View {
+        withSheets
         .alert("Go to page", isPresented: $goToPage) {
             TextField("1 to \(notebook.pages.count)", text: $pageNumber)
                 .keyboardType(.numberPad)
@@ -59,26 +148,37 @@ struct ContentView: View {
         } message: {
             Text(notebook.message ?? "")
         }
-        .onChange(of: scenePhase) { _, phase in
-            // The system can stop the app at any time after it leaves the screen.
-            if phase != .active { notebook.saveNow() }
-            if phase == .active {
-                notebook.loadOptions()
-                notebook.backupSoon(after: 1)
-            }
-            if phase == .background { notebook.backupInBackground() }
-        }
-        .onChange(of: noteSize) { notebook.showAllNotes() }
-        .task {
-            notebook.loadOptions()
-            notebook.backupSoon(after: 1)
-        }
     }
 
     private var hasMessage: Binding<Bool> {
-        // The document list shows the message itself while it is open.
-        Binding { notebook.message != nil && !showLibrary } set: { if !$0 { notebook.message = nil } }
+        // The library shows the message itself while it is open.
+        Binding { notebook.message != nil && sheet == nil } set: { if !$0 { notebook.message = nil } }
     }
+
+    @ViewBuilder private var status: some View {
+        if let text = notebook.progress {
+            HStack(spacing: 10) {
+                ProgressView().tint(Look.advisor)
+                Text(text).font(.subheadline)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Look.line))
+            .padding(.top, 10)
+        } else if notebook.picking {
+            Text("Draw a circle around the part that you want to ask about")
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(Look.advisor, in: Capsule())
+                .padding(.top, 10)
+                .allowsHitTesting(false)
+        }
+    }
+
+    // MARK: Toolbar
 
     private var title: some ToolbarContent {
         ToolbarItem(placement: .principal) {
@@ -91,26 +191,22 @@ struct ContentView: View {
                     if notebook.library.tabs.count == 1 {
                         Text(notebook.library.document.name).fontWeight(.semibold).lineLimit(1)
                     }
-                    Text("\(notebook.index + 1) of \(notebook.pages.count)").monospacedDigit()
+                    Text("\(notebook.index + 1) of \(notebook.pages.count)").monospacedDigit().foregroundStyle(.secondary)
+                    if notebook.pages[notebook.index].bookmarked == true {
+                        Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(.red)
+                    }
                 }
                 .frame(maxWidth: 300)
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(Look.ink)
             .accessibilityHint("Goes to a page")
         }
     }
 
     private var pageButtons: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
-            Button("Documents", systemImage: "books.vertical") { showLibrary = true }
-            Button("Previous page", systemImage: "chevron.left") {
-                notebook.showPage(notebook.index - 1)
-            }
-            .disabled(notebook.index == 0)
-            Button("Next page", systemImage: "chevron.right") {
-                notebook.showPage(notebook.index + 1)
-            }
-            .disabled(notebook.index == notebook.pages.count - 1)
+            Button("Library", systemImage: "books.vertical") { sheet = .library }
+            Button("Pages and contents", systemImage: "sidebar.left") { navigator.toggle() }
             Button("New page", systemImage: "plus") { notebook.addPage() }
         }
     }
@@ -118,56 +214,119 @@ struct ContentView: View {
     private var askButtons: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if notebook.asking {
-                ProgressView()
+                Button("Stop", systemImage: "stop.circle.fill") { notebook.stopAsking() }
+                    .tint(Look.advisor)
             } else if notebook.picking {
                 Button("Cancel") { notebook.cancelPicking() }
             } else {
-                if let options = notebook.options { modelMenu(options) }
-                Button("Select", systemImage: "lasso") { notebook.pickArea() }
-                Button("Continue") { notebook.ask(.continue) }
+                Button("Circle and ask", systemImage: "lasso.and.sparkles") { notebook.pickArea() }
+                    .tint(Look.advisor)
+                helpMenu
             }
-            Menu("More", systemImage: "ellipsis.circle") {
-                Text(notebook.status)
-                Text(notebook.backupStatus)
-                if let model = notebook.lastModel { Text("Last answer: \(model)") }
-                Button("Paste ink", systemImage: "doc.on.clipboard") { notebook.paste() }
-                Toggle("Finger draws", isOn: $fingerDraws)
-                Picker("AI note size", systemImage: "textformat.size", selection: $noteSize) {
-                    ForEach(NoteStyle.sizes, id: \.self) { Text("\($0) points").tag($0) }
+            Button("Conversation", systemImage: notebook.panelOpen ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right") {
+                notebook.panelOpen.toggle()
+            }
+            .tint(Look.advisor)
+            moreMenu
+        }
+    }
+
+    /// A tap helps with the newest work. Touch and hold shows the other kinds of help.
+    private var helpMenu: some View {
+        Menu {
+            Button("Help me continue", systemImage: "sparkles") { notebook.ask(.continue) }
+            Button("Give me a hint", systemImage: "lightbulb") { notebook.ask(.hint) }
+            Button("Check my work", systemImage: "checkmark.circle") { notebook.ask(.check) }
+            Button("Explain this page", systemImage: "text.magnifyingglass") { notebook.ask(.explain) }
+            Button("Ask me a question", systemImage: "questionmark.bubble") { notebook.ask(.quiz) }
+            Divider()
+            Button("Make a study guide", systemImage: "book.pages") { notebook.makeStudyGuide() }
+            Toggle("Watch while I write", systemImage: "eye", isOn: $notebook.watching)
+        } label: {
+            Label("Help", systemImage: "sparkles")
+        } primaryAction: {
+            notebook.ask(.continue)
+        }
+        .tint(Look.advisor)
+    }
+
+    private var moreMenu: some View {
+        Menu("More", systemImage: "ellipsis.circle") {
+            Section {
+                Button("Insert a photo", systemImage: "photo") { pickPhoto = true }
+                Button("Paste", systemImage: "doc.on.clipboard") { notebook.paste() }
+                Picker("Paper", systemImage: "square.grid.3x3", selection: Binding { notebook.paper(of: notebook.focusPage) } set: { notebook.setPaper($0) }) {
+                    ForEach(Paper.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
                 .pickerStyle(.menu)
-                Button("Export PDF", systemImage: "square.and.arrow.up") {
-                    pdf = notebook.exportPDF().map { SharedFile(url: $0) }
+                Button("Bookmark this page", systemImage: "bookmark") { notebook.toggleBookmark(notebook.pages[notebook.index].id) }
+            }
+            Section {
+                Menu("Show beside this", systemImage: "rectangle.split.2x1") {
+                    ForEach(notebook.library.listed.filter { $0.id != notebook.library.current }) { document in
+                        Button(document.name, systemImage: document.icon) { notebook.setCompanion(document.id) }
+                    }
                 }
-                Button("PC connection", systemImage: "desktopcomputer") {
-                    notebook.needsConnection = true
+                .disabled(notebook.library.listed.count < 2)
+                if notebook.library.companion != nil {
+                    Button("Close the second document", systemImage: "rectangle") { notebook.setCompanion(nil) }
                 }
-                Button("Restore pages from PC", systemImage: "arrow.down.doc") {
-                    Task { await notebook.restore() }
-                }
-                .disabled(notebook.restoring)
-                Button("Delete page", systemImage: "trash", role: .destructive) {
-                    confirmDelete = true
-                }
-                .disabled(!notebook.canDeletePage)
+            }
+            Section {
+                Button("Export as PDF", systemImage: "square.and.arrow.up") { shared = notebook.exportPDF().map { SharedFile(url: $0) } }
+                Button("Export as text", systemImage: "doc.plaintext") { shared = notebook.exportMarkdown().map { SharedFile(url: $0) } }
+            }
+            Section {
+                Button("Settings", systemImage: "gearshape") { sheet = .settings }
+                Button("Delete page", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    .disabled(!notebook.canDeletePage)
+            } footer: {
+                Text("\(notebook.status). \(notebook.backupStatus)")
             }
         }
     }
+
+    /// For a keyboard. The buttons are not visible.
+    private var shortcuts: some View {
+        Group {
+            Button("Next page") { notebook.showPage(notebook.index + 1) }.keyboardShortcut(.downArrow, modifiers: .command)
+            Button("Previous page") { notebook.showPage(notebook.index - 1) }.keyboardShortcut(.upArrow, modifiers: .command)
+            Button("Help me continue") { notebook.ask(.continue) }.keyboardShortcut("k", modifiers: .command)
+            Button("Circle and ask") { notebook.pickArea() }.keyboardShortcut("l", modifiers: .command)
+            Button("Conversation") { notebook.panelOpen.toggle() }.keyboardShortcut("j", modifiers: .command)
+            Button("Pages and contents") { navigator.toggle() }.keyboardShortcut("b", modifiers: .command)
+            Button("Library and search") { sheet = .library }.keyboardShortcut("f", modifiers: .command)
+            Button("New page") { notebook.addPage() }.keyboardShortcut("n", modifiers: .command)
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
 }
 
-extension ContentView {
-    private func modelMenu(_ options: AIOptions) -> some View {
-        let model = options.model(for: notebook.model)
-        let effort = options.effort(for: notebook.effort)
-        return Menu("\(model.name) · \(effort.name)") {
-            Picker("Model", selection: Binding { model.id } set: { notebook.model = $0 }) {
-                ForEach(options.models) { Text($0.name).tag($0.id) }
-            }
-            Picker("Effort", selection: Binding { effort.id } set: { notebook.effort = $0 }) {
-                ForEach(options.efforts) { Text($0.name).tag($0.id) }
-            }
+extension ContentView.Sheet {
+    /// The welcome is only for the first start.
+    static var first: ContentView.Sheet? {
+        #if targetEnvironment(simulator)
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--welcome") { return .welcome }
+        if arguments.contains("--library") { return .library }
+        if arguments.contains("--settings") { return .settings }
+        return nil
+        #else
+        return UserDefaults.standard.bool(forKey: "welcomed") ? nil : .welcome
+        #endif
+    }
+}
+
+extension Paper {
+    var name: String {
+        switch self {
+        case .ruled: "Lines"
+        case .grid: "Squares"
+        case .dots: "Dots"
+        case .blank: "Blank"
         }
-        .pickerStyle(.inline)
     }
 }
 

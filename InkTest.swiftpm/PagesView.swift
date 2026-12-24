@@ -6,9 +6,16 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
     let canvas = PKCanvasView()
     let printLayer: PrintLayer
     let notesLayer: NotesLayer
+    let liveLayer: LiveLayer
+    private let pictureLayer: PictureLayer
+    private var editor: PictureEditor?
+    var onChangePicture: ((UUID, CGRect?) -> Void)?
     let areaPicker: AreaPicker
     let selector: TextSelector
     private let paper: PaperView
+    private var shownPaper = Paper.ruled
+    /// All parts that keep the coordinates of the page. The canvas has its own zoom.
+    private var scaled: [UIView] { [paper, pictureLayer, printLayer, selector, notesLayer, liveLayer, areaPicker] }
     private let size: CGSize
     /// The user changed the ink here, so there are undo steps for this page.
     var edited = false
@@ -28,10 +35,18 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
         paper = PaperView(frame: content.rect)
         printLayer = PrintLayer(frame: content.rect)
         notesLayer = NotesLayer(frame: content.rect)
+        liveLayer = LiveLayer(frame: content.rect)
+        pictureLayer = PictureLayer(frame: content.rect)
         areaPicker = AreaPicker(frame: content.rect)
         super.init(frame: content.rect)
         overrideUserInterfaceStyle = .light
-        paper.show(content.sheet)
+        paper.show(content.sheet, content.paper)
+        shownPaper = content.paper
+        pictureLayer.show(content.pictures)
+        layer.shadowColor = UIColor(red: 0.12, green: 0.16, blue: 0.27, alpha: 1).cgColor
+        layer.shadowOpacity = 0.10
+        layer.shadowRadius = 5
+        layer.shadowOffset = CGSize(width: 0, height: 1)
         canvas.backgroundColor = .clear // Shows the paper below the ink.
         canvas.isOpaque = false
         canvas.isScrollEnabled = false // PagesView scrolls all pages together.
@@ -40,9 +55,10 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
         canvas.delegate = self
         showNotes(content.notes)
         notesLayer.showDots(content.dots)
+        notesLayer.showMarks(content.marks)
         // The selector is below the notes, so that the user can still tap a note.
-        for view in [paper, printLayer, canvas, selector, notesLayer, areaPicker] { addSubview(view) }
-        for view in [paper, printLayer, selector, notesLayer, areaPicker] {
+        for view in [paper, pictureLayer, printLayer, canvas, selector, notesLayer, liveLayer, areaPicker] { addSubview(view) }
+        for view in scaled {
             view.layer.anchorPoint = .zero
             view.layer.position = .zero
         }
@@ -65,7 +81,7 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
     func layout(zoom: CGFloat, window: CGRect) {
         let scale = CGAffineTransform(scaleX: zoom, y: zoom)
         if paper.transform != scale {
-            for view in [paper, printLayer, selector, notesLayer, areaPicker] { view.transform = scale }
+            for view in scaled { view.transform = scale }
             paper.zoomChanged(to: zoom)
             printLayer.zoomChanged(to: zoom)
         }
@@ -77,6 +93,8 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
             canvas.minimumZoomScale = zoom
             canvas.maximumZoomScale = zoom
         }
+        let edge = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom)
+        if layer.shadowPath?.boundingBox != edge { layer.shadowPath = CGPath(rect: edge, transform: nil) }
         let full = CGSize(width: size.width * zoom, height: size.height * zoom)
         if canvas.contentSize != full { canvas.contentSize = full }
         if canvas.contentOffset != window.origin { canvas.contentOffset = window.origin }
@@ -99,11 +117,48 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
         notesLayer.show(notes)
     }
 
+    /// Everything except the ink, which the canvas owns.
+    func show(_ content: PageContent) {
+        showNotes(content.notes)
+        notesLayer.showDots(content.dots)
+        notesLayer.showMarks(content.marks)
+        if content.paper != shownPaper {
+            shownPaper = content.paper
+            paper.show(content.sheet, content.paper)
+        }
+        let old = editor?.id
+        pictureLayer.show(content.pictures)
+        if let old { selectPicture(old) }
+    }
+
+    @discardableResult
+    func showLive(_ cards: [LiveCard]) -> CGRect? {
+        // A long answer continues above the next page until it is printed.
+        layer.zPosition = cards.isEmpty ? 0 : 1
+        return liveLayer.show(cards, on: size)
+    }
+
+    // MARK: Pictures
+
+    func selectPicture(_ id: UUID?) {
+        editor?.removeFromSuperview()
+        editor = nil
+        guard let id, let picture = pictureLayer.pictures.first(where: { $0.id == id }) else { return }
+        let new = PictureEditor(id: id, frame: picture.frame, limits: CGRect(origin: .zero, size: size))
+        new.onMove = { [weak self] in self?.pictureLayer.move(id, to: $0) }
+        new.onEnd = { [weak self] in self?.onChangePicture?(id, $0) }
+        notesLayer.addSubview(new)
+        editor = new
+    }
+
     // MARK: Menu of a printed answer
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard gesture === tap else { return super.gestureRecognizerShouldBegin(gesture) }
-        return areaPicker.isHidden && printLayer.note(at: tap.location(in: printLayer)) != nil
+        guard areaPicker.isHidden else { return false }
+        let point = tap.location(in: printLayer)
+        if let editor { return !editor.point(inside: tap.location(in: editor), with: nil) }
+        return printLayer.note(at: point) != nil || pictureLayer.picture(at: point) != nil
     }
 
     func gestureRecognizer(
@@ -113,7 +168,14 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
     }
 
     @objc private func tappedPrint() {
-        if let note = printLayer.note(at: tap.location(in: printLayer)) { select(note) }
+        let point = tap.location(in: printLayer)
+        if editor != nil {
+            selectPicture(nil)
+        } else if let note = printLayer.note(at: point) {
+            select(note)
+        } else {
+            selectPicture(pictureLayer.picture(at: point)?.id)
+        }
     }
 
     func select(_ note: AINote) {
@@ -145,6 +207,7 @@ final class PageView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDelegate,
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         edited = true
+        selectPicture(nil)
         onToolStart?()
     }
 }
@@ -167,6 +230,15 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
     var onActive: (() -> Void)?
     var onUndoCleared: (() -> Void)?
     var onPencilTap: (() -> Void)?
+    var onPencilSqueeze: (() -> Void)?
+    /// A short tap with two or three fingers.
+    var onFingerTaps: ((Int) -> Void)?
+    var onTapMark: ((UUID, UUID, UIView) -> Void)?
+    var onChangePicture: ((UUID, UUID, CGRect?) -> Void)?
+    /// The answers that Claude writes now on a page.
+    var liveCards: ((UUID) -> [LiveCard])?
+    /// The user moved the pages, so an answer must not move them back.
+    private var userMoved = false
 
     var tool: PKTool = PKInkingTool(.pencil) {
         didSet { live.values.forEach { $0.canvas.tool = tool } }
@@ -203,9 +275,9 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
 
     private var policy: PKCanvasViewDrawingPolicy { fingerDraws ? .anyInput : .pencilOnly }
 
-    init(isWindow: Bool = false) {
+    init(isWindow: Bool = false, isMain: Bool = true) {
         super.init(frame: .zero)
-        backgroundColor = .systemGray5
+        backgroundColor = UIColor(Look.desk)
         overrideUserInterfaceStyle = .light
         contentInsetAdjustmentBehavior = .never
         contentInset.bottom = isWindow ? 0 : 80 // Lets the end of the last page move above the pencil bar.
@@ -218,8 +290,14 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         pinch.allowedTouchTypes = fingers
         pinch.addTarget(self, action: #selector(pinched))
         addGestureRecognizer(pinch)
+        for fingers in [2, 3] {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(fingersTapped))
+            tap.numberOfTouchesRequired = fingers
+            tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            addGestureRecognizer(tap)
+        }
         // One double tap of the Pencil must not count again in each window.
-        if isWindow { return }
+        guard isMain else { return }
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         addInteraction(pencil)
@@ -284,6 +362,28 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
 
     func showNotes(_ notes: [AINote], of id: UUID) { live[id]?.showNotes(notes) }
     func showDots(_ dots: [PageDot], of id: UUID) { live[id]?.notesLayer.showDots(dots) }
+    func showMarks(_ marks: [Mark], of id: UUID) { live[id]?.notesLayer.showMarks(marks) }
+    func show(_ content: PageContent, of id: UUID) { live[id]?.show(content) }
+    func selectPicture(_ picture: UUID, on id: UUID) { live[id]?.selectPicture(picture) }
+
+    func showLive(_ cards: [LiveCard], of id: UUID, follow: Bool) {
+        if cards.count == 1, cards[0].isEmpty { userMoved = false }
+        guard let page = live[id], let frame = page.showLive(cards) else { return }
+        if follow, !userMoved, !isWriting, !isTracking { reveal(frame, of: id) }
+    }
+
+    /// Moves the pages only as far as necessary, and never hides the start of the answer.
+    private func reveal(_ area: CGRect, of id: UUID) {
+        guard let top = onScreen(area.origin, of: id)?.y,
+              let bottom = onScreen(CGPoint(x: 0, y: area.maxY), of: id)?.y else { return }
+        let move = min(bottom - (bounds.height - contentInset.bottom - 24), top - 70)
+        guard move > 1 else { return }
+        setContentOffset(limited(CGPoint(x: contentOffset.x, y: contentOffset.y + move)), animated: true)
+    }
+
+    @objc private func fingersTapped(_ tap: UITapGestureRecognizer) {
+        if !isWriting { onFingerTaps?(tap.numberOfTouchesRequired) }
+    }
 
     /// The Pencil is on a page now.
     var isWriting: Bool {
@@ -361,6 +461,8 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         }
         page.notesLayer.onMove = { [weak self] in self?.onMoveNote?($0, $1) }
         page.notesLayer.onTap = { [weak self] in self?.onTapNote?($0) }
+        page.notesLayer.onTapMark = { [weak self] in self?.onTapMark?($0, id, $1) }
+        page.onChangePicture = { [weak self] in self?.onChangePicture?($0, id, $1) }
         page.notesLayer.onTapDot = { [weak self] in self?.onTapDot?($0) }
         page.printActions = { [weak self] in self?.printActions?($0) ?? [] }
         page.onOpenPrint = { [weak self] in self?.onOpenPrint?($0) }
@@ -370,6 +472,7 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         page.setSelecting(selectsText)
         live[id] = page
         insertSubview(page, at: 0)
+        page.showLive(liveCards?(id) ?? [])
         if pickActions != nil { startPicking(page) }
     }
 
@@ -432,6 +535,8 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
         if let i = stack.current(in: bounds) { onCurrent?(ids[i]) }
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { userMoved = true }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // The app also moves the pages. Only a move by the user changes the page number.
         if isTracking || isDecelerating { reportCurrent() }
@@ -445,6 +550,11 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
 
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         if UIPencilInteraction.preferredTapAction != .ignore { onPencilTap?() }
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        if squeeze.phase == .ended { onPencilSqueeze?() }
     }
 
     // MARK: Select an area
@@ -486,6 +596,11 @@ final class PagesView: UIScrollView, UIScrollViewDelegate, UIPencilInteractionDe
     }
 
     func selectPrintForTest(_ note: AINote, on id: UUID) { live[id]?.select(note) }
+
+    func tapMarkForTest(on id: UUID) {
+        guard let layer = live[id]?.notesLayer, let sign = layer.subviews.first(where: { $0 is MarkView }) as? MarkView else { return }
+        sign.tap()
+    }
 
     var menuIsOpen: Bool { live.values.contains { $0.areaPicker.menuIsOpen } }
 

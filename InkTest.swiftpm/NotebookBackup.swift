@@ -34,11 +34,16 @@ extension Notebook {
             let local = library.documents.flatMap(pagesWithContent).map(\.id)
             for id in backupQueue.uploads(local: local, known: known.pages) {
                 // The user can delete or change pages during the upload.
-                guard let page = library[page: id], let content = content(ofPage: id) else { continue }
+                guard let page = library[page: id], let content = self.content(ofPage: id) else { continue }
                 let revision = backupQueue.changed[id]
                 let pdf = PageRenderer.pdf(content)
                 do {
-                    try await client.backUp(page, ink: content.ink.dataRepresentation(), pdf: pdf)
+                    let pictures = (page.pictures ?? []).compactMap { picture in
+                        (try? Data(contentsOf: pictureURL(picture.id))).map { (picture.id.uuidString, $0) }
+                    }
+                    try await client.backUp(
+                        page, ink: content.ink.dataRepresentation(), pdf: pdf, pictures: Dictionary(uniqueKeysWithValues: pictures)
+                    )
                     backupQueue.uploaded(id, revision: revision)
                 } catch PCClient.Failure.refused(let message) {
                     // One bad page must not stop the backup of the other pages.
@@ -118,6 +123,9 @@ extension Notebook {
                 guard (try? PKDrawing(data: copy.ink)) != nil, write(copy.ink, to: inkURL(id)) else {
                     failed += 1
                     return nil
+                }
+                for (name, data) in copy.pictures ?? [:] {
+                    if let id = UUID(uuidString: name) { write(data, to: pictureURL(id)) }
                 }
                 count += 1
                 return copy.page

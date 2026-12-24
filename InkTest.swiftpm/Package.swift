@@ -13,9 +13,9 @@ let package = Package(
             name: "InkTest",
             targets: ["AppModule"],
             bundleIdentifier: "com.example.inktest",
-            displayVersion: "0.10",
-            bundleVersion: "10",
-            appIcon: .placeholder(icon: .pencil),
+            displayVersion: "1.0",
+            bundleVersion: "11",
+            appIcon: .asset("AppIcon"),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [
                 .pad
@@ -29,7 +29,7 @@ let package = Package(
             capabilities: [
                 .outgoingNetworkConnections(),
                 .localNetwork(
-                    purposeString: "The app sends pages to your PC when you tap Ask.",
+                    purposeString: "The app sends your pages to your own PC, where Claude Code reads them.",
                     bonjourServiceTypes: []
                 ),
                 .appTransportSecurity(

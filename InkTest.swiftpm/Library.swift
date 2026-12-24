@@ -32,6 +32,40 @@ struct AINote: Codable, Identifiable, Equatable {
     var fullText: String { [title, text].compactMap { $0 }.joined(separator: "\n") }
 }
 
+/// A remark of the advisor at the side of the page. The user did not ask for it, so it is only a
+/// small sign until the user taps it.
+struct Mark: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable { case mistake, idea, answer }
+
+    var id = UUID()
+    var kind: Kind
+    var title: String?
+    var text: String
+    /// The ink that the mark is about.
+    var area: CGRect
+    var seen = false
+}
+
+/// A photo or a scan below the ink. The file is `picture-<id>.jpg`.
+struct Picture: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var frame: CGRect
+}
+
+enum Paper: String, Codable, CaseIterable {
+    case ruled, grid, dots, blank
+}
+
+/// One message in the conversation with the advisor.
+struct ChatTurn: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var byUser: Bool
+    var text: String
+    /// The page that the user looked at.
+    var page: UUID?
+    var date = Date()
+}
+
 struct Page: Codable, Identifiable, Equatable {
     var id = UUID()
     var created = Date()
@@ -42,6 +76,26 @@ struct Page: Codable, Identifiable, Equatable {
     var pdfPage: Int?
     /// A page of a notebook window. Nil is a normal page.
     var small: Bool?
+    var marks: [Mark]?
+    var pictures: [Picture]?
+    var bookmarked: Bool?
+    /// Nil is the paper of the document.
+    var paper: Paper?
+    /// When the ink changed last, and when the advisor looked at it without a question.
+    var written: Date?
+    var watched: Date?
+    /// The handwriting as text, from Claude, and the state of the ink that it belongs to.
+    var transcript: String?
+    var transcribed: Date?
+
+    /// The transcript does not have the newest ink.
+    var needsReading: Bool { written.map { transcribed != $0 } ?? false }
+
+    /// The text of the user and of the advisor, for the search and as context for Claude.
+    var words: String {
+        ([transcript] + notes.filter { ($0.printed?.from ?? 0) == 0 }.map(\.fullText)).compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
 
     var size: CGSize { small == true ? PageGeometry.smallSize : PageGeometry.size }
     var rect: CGRect { CGRect(origin: .zero, size: size) }
@@ -68,6 +122,10 @@ struct Document: Codable, Identifiable, Equatable {
     var index = 0
     /// Nil is a normal document. A window is not in the list of documents and has no tab.
     var window: WindowPlace?
+    var paper: Paper?
+    var chat: [ChatTurn]?
+    /// When the user looked at it last.
+    var opened: Date?
 
     /// The backup of a document has only its pages and their order. Each page has its own backup.
     var outline: Document {
@@ -90,6 +148,8 @@ struct Library: Codable, Equatable {
     private(set) var documents: [Document]
     private(set) var tabs: [UUID] = []
     private(set) var current: UUID
+    /// The document beside the open one.
+    var companion: UUID?
 
     init(_ documents: [Document] = []) {
         self.documents = documents
@@ -164,18 +224,51 @@ struct Library: Codable, Equatable {
     mutating func open(_ id: UUID) {
         guard let document = self[document: id], document.window == nil else { return }
         if !tabs.contains(id) { tabs.append(id) }
+        // A document cannot be beside itself. The two change their places.
+        if companion == id { companion = current }
         current = id
+        change(id) { $0.opened = Date() }
     }
 
     mutating func close(_ id: UUID) {
         guard tabs.count > 1, let i = tabs.firstIndex(of: id) else { return }
         tabs.remove(at: i)
+        if companion == id { companion = nil }
         if current == id { current = tabs[min(i, tabs.count - 1)] }
     }
 
     mutating func add(_ document: Document) {
         documents.append(document)
         repair()
+    }
+
+    /// A copy of a page after it. The app copies the ink.
+    mutating func duplicate(_ id: UUID) -> (copy: Page, pictures: [UUID: UUID])? {
+        guard let document = self.document(ofPage: id), let i = document.pages.firstIndex(where: { $0.id == id }) else { return nil }
+        var copy = document.pages[i]
+        copy.id = UUID()
+        copy.created = Date()
+        copy.bookmarked = nil
+        for n in copy.notes.indices { copy.notes[n].id = UUID() }
+        var files: [UUID: UUID] = [:]
+        for p in copy.pictures?.indices ?? 0..<0 {
+            let new = UUID()
+            files[document.pages[i].pictures?[p].id ?? new] = new
+            copy.pictures?[p].id = new
+        }
+        change(document.id) { $0.pages.insert(copy, at: i + 1) }
+        return (copy, files)
+    }
+
+    /// Moves a page to the place of another page of the same document. The open page stays open.
+    mutating func move(_ id: UUID, to target: UUID) {
+        guard id != target, let document = self.document(ofPage: id), let from = document.pages.firstIndex(where: { $0.id == id }),
+              let to = document.pages.firstIndex(where: { $0.id == target }) else { return }
+        let open = document.pages[document.index].id
+        change(document.id) {
+            $0.pages.insert($0.pages.remove(at: from), at: to)
+            $0.index = $0.pages.firstIndex { $0.id == open } ?? 0
+        }
     }
 
     mutating func rename(_ id: UUID, to name: String) {
@@ -203,5 +296,6 @@ struct Library: Codable, Equatable {
         tabs.removeAll { !normal.contains($0) }
         if tabs.isEmpty { tabs = [listed[0].id] }
         if !tabs.contains(current) { current = tabs[0] }
+        if companion == current || companion.map({ !normal.contains($0) }) == true { companion = nil }
     }
 }

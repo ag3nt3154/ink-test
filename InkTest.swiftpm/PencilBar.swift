@@ -1,47 +1,15 @@
 import PencilKit
 import SwiftUI
 
-/// What the Pencil does now: it writes in one of three colors, erases, or selects PDF text.
-struct Pencil: Equatable {
-    enum Color: String, CaseIterable {
-        case black, blue, red
-
-        var value: UIColor {
-            switch self {
-            case .black: .black
-            case .blue: UIColor(red: 0.03, green: 0.18, blue: 0.62, alpha: 1)
-            case .red: UIColor(red: 0.70, green: 0.04, blue: 0.07, alpha: 1)
-            }
-        }
-    }
-
-    static let ink = PKInkingTool.InkType.pencil
-
-    /// The normal width of Apple was too thin and light for the user. A wider pencil also puts
-    /// more grains on the paper, so it looks darker.
-    static let width: CGFloat = {
-        let range = ink.validWidthRange
-        return min(max(ink.defaultWidth * 1.5, range.lowerBound), range.upperBound)
-    }()
-
-    enum Mode { case write, erase, selectText }
-
-    var color = Color.black
-    var mode = Mode.write
-
-    var tool: PKTool {
-        // The eraser removes full strokes.
-        mode == .erase ? PKEraserTool(.vector) : PKInkingTool(Self.ink, color: color.value, width: Self.width)
-    }
-}
-
-/// A thin bar with the pencil, the eraser, undo and redo. The user can move it to each side of
-/// the screen and close it, so that only the present tool shows.
+/// A thin bar with the writing tools, undo and redo. The user can move it to each side of the
+/// screen and close it, so that only the present tool shows.
 struct PencilBar: View {
     @ObservedObject var notebook: Notebook
     @AppStorage("pencil-bar-side") private var side = Side.bottom
     @AppStorage("pencil-bar-closed") private var closed = false
     @State private var drag = CGSize.zero
+    @State private var choosing: Pencil.Kind?
+    private static let icons: [Pencil.Kind: String] = [.pen: "pencil.tip", .pencil: "pencil", .highlighter: "highlighter"]
 
     enum Side: String {
         case top, bottom, leading, trailing
@@ -84,14 +52,14 @@ struct PencilBar: View {
                     .accessibilityLabel("Open the pencil bar")
             } else {
                 grip(size)
+                ForEach(Pencil.Kind.allCases, id: \.self) { kind in tool(kind) }
                 ForEach(Pencil.Color.allCases, id: \.self) { color in
-                    Button { notebook.pencil = Pencil(color: color) } label: { dot(color) }
-                        .accessibilityLabel("Pencil, \(color.rawValue)")
+                    Button { notebook.pencil.select(color) } label: { dot(color) }
+                        .accessibilityLabel("Color \(color.rawValue)")
                 }
-                Button { notebook.pencil.mode = .erase } label: {
-                    icon("eraser", selected: notebook.pencil.mode == .erase)
-                }
-                .accessibilityLabel("Eraser")
+                eraser
+                Button { notebook.pencil.mode = .move } label: { icon("lasso", selected: notebook.pencil.mode == .move) }
+                    .accessibilityLabel("Move ink")
                 if notebook.library.document.isPDF {
                     Button { notebook.pencil.mode = .selectText } label: {
                         icon("text.cursor", selected: notebook.pencil.mode == .selectText)
@@ -133,31 +101,80 @@ struct PencilBar: View {
             .accessibilityLabel("Move the pencil bar")
     }
 
+    /// A tap selects the tool. A second tap shows its widths.
+    private func tool(_ kind: Pencil.Kind) -> some View {
+        let selected = notebook.pencil.mode == .write && notebook.pencil.kind == kind
+        return Button {
+            if selected { choosing = kind } else { notebook.pencil.select(kind) }
+        } label: {
+            icon(Self.icons[kind] ?? "pencil", selected: selected)
+        }
+        .accessibilityLabel(kind.rawValue.capitalized)
+        .popover(isPresented: Binding { choosing == kind } set: { if !$0 { choosing = nil } }) {
+            HStack(spacing: 6) {
+                ForEach(Pencil.Width.allCases, id: \.self) { width in
+                    Button {
+                        notebook.pencil.widths[kind] = width
+                        choosing = nil
+                    } label: {
+                        Capsule()
+                            .fill(Color(uiColor: notebook.pencil.value(notebook.pencil.shownColor)))
+                            .frame(width: 34, height: min(16, max(1.5, Pencil.points(of: kind, width) * 0.6)))
+                            .frame(width: 58, height: 44)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(notebook.pencil.width == width ? Look.ink.opacity(0.12) : .clear))
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(width.rawValue.capitalized)
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(10)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var eraser: some View {
+        Menu {
+            Picker("Eraser", selection: $notebook.pencil.erasesPixels) {
+                Text("Erase full strokes").tag(false)
+                Text("Erase only what it touches").tag(true)
+            }
+        } label: {
+            icon("eraser", selected: notebook.pencil.mode == .erase)
+        } primaryAction: {
+            notebook.pencil.mode = .erase
+        }
+        .accessibilityLabel("Eraser")
+    }
+
     private func dot(_ color: Pencil.Color) -> some View {
-        let selected = notebook.pencil == Pencil(color: color)
+        let selected = notebook.pencil.mode == .write && notebook.pencil.shownColor == color
+        let value = Color(uiColor: notebook.pencil.value(color))
         return Circle()
-            .fill(Color(uiColor: color.value))
-            .frame(width: 20, height: 20)
-            .padding(4)
-            .overlay(Circle().stroke(Color(uiColor: color.value), lineWidth: selected ? 2.5 : 0))
-            .frame(width: 40, height: 40)
+            .fill(value)
+            .frame(width: 19, height: 19)
+            .padding(3.5)
+            .overlay(Circle().stroke(value, lineWidth: selected ? 2.5 : 0))
+            .frame(width: 34, height: 40)
             .contentShape(Rectangle())
     }
 
     @ViewBuilder private var toolIcon: some View {
         switch notebook.pencil.mode {
-        case .write: dot(notebook.pencil.color)
+        case .write:
+            icon(Self.icons[notebook.pencil.kind] ?? "pencil", color: Color(uiColor: notebook.pencil.value(notebook.pencil.shownColor)))
         case .erase: icon("eraser", selected: true)
         case .selectText: icon("text.cursor", selected: true)
+        case .move: icon("lasso", selected: true)
         }
     }
 
-    private func icon(_ name: String, selected: Bool = false, color: Color = .primary) -> some View {
+    private func icon(_ name: String, selected: Bool = false, color: Color = Look.ink.opacity(0.85)) -> some View {
         Image(systemName: name)
             .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(selected ? Color.accentColor : color)
+            .foregroundStyle(selected ? Look.ink : color)
             .frame(width: 40, height: 40)
-            .background(Circle().fill(selected ? Color.accentColor.opacity(0.15) : .clear))
+            .background(Circle().fill(selected ? Look.ink.opacity(0.15) : .clear))
             .contentShape(Rectangle())
     }
 }

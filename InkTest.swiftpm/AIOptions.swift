@@ -13,6 +13,8 @@ struct AIOptions: Codable, Equatable {
     /// The defaults of the PC.
     let model: String
     let effort: String
+    /// The version of the server. An old one does not send it.
+    var version: Int?
 
     /// The user's choice, or the PC default if the PC does not offer that choice.
     func model(for saved: String?) -> Choice { Self.pick(saved, from: models, or: model) }

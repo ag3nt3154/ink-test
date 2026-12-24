@@ -10,6 +10,15 @@ struct PageContent {
     var size = PageGeometry.size
     /// The notebook windows on this page.
     var dots: [PageDot] = []
+    var marks: [Mark] = []
+    var paper = Paper.ruled
+    var pictures: [Photo] = []
+
+    struct Photo {
+        let id: UUID
+        let frame: CGRect
+        let image: UIImage
+    }
 
     var rect: CGRect { CGRect(origin: .zero, size: size) }
 }
@@ -62,13 +71,42 @@ enum PageRenderer {
             context.beginPage()
             UIColor.white.setFill()
             UIRectFill(page.rect)
-            PaperView.lineColor.setFill()
-            for y in RuledPaper.lines(page.size, below: page.sheet?.rect) {
-                UIRectFill(CGRect(x: 0, y: y, width: page.size.width, height: 1))
-            }
+            drawPaper(page)
             page.sheet?.draw(in: context.cgContext)
             draw(page, area: page.rect, scale: scale)
             for dot in page.dots { NoteStyle.drawDot(at: dot.center) }
+        }
+    }
+
+    private static func drawPaper(_ page: PageContent) {
+        PaperView.lineColor.setFill()
+        let lines = RuledPaper.lines(page.size, below: page.sheet?.rect)
+        switch page.paper {
+        case .blank: break
+        case .ruled, .grid:
+            for y in lines { UIRectFill(CGRect(x: 0, y: y, width: page.size.width, height: 1)) }
+            guard page.paper == .grid, let top = lines.first, let bottom = lines.last else { return }
+            for x in RuledPaper.columns(page.size) { UIRectFill(CGRect(x: x, y: top, width: 1, height: bottom - top)) }
+        case .dots:
+            for y in lines {
+                for x in RuledPaper.columns(page.size) { UIBezierPath(ovalIn: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4)).fill() }
+            }
+        }
+    }
+
+    /// A small picture of a page, for the lists.
+    static func thumbnail(_ page: PageContent, width: CGFloat) -> UIImage {
+        let scale = width / page.size.width
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: page.size.height * scale), format: format).image { context in
+            context.cgContext.scaleBy(x: scale, y: scale)
+            UIColor.white.setFill()
+            UIRectFill(page.rect)
+            drawPaper(page)
+            page.sheet?.draw(in: context.cgContext)
+            draw(page, area: page.rect, scale: max(0.5, 2 * scale))
         }
     }
 
@@ -97,6 +135,7 @@ enum PageRenderer {
     private static func draw(_ page: PageContent, area: CGRect, scale: Double) {
         // In dark mode PencilKit changes black ink to white, which is not visible on white paper.
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            for picture in page.pictures { picture.image.draw(in: picture.frame) }
             for note in page.notes where note.printed != nil { NoteStyle.draw(note, in: note.frame) }
             if !page.ink.strokes.isEmpty { page.ink.image(from: area, scale: scale).draw(in: area) }
             for note in page.notes where note.printed == nil { NoteStyle.draw(note, in: note.frame) }

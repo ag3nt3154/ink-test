@@ -73,20 +73,28 @@ private struct NotebookWindow: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .truncationMode(.head)
+                .truncationMode(.tail)
                 .frame(maxWidth: .infinity)
             if notebook.asking {
-                ProgressView().frame(width: 38, height: 38)
+                button("Stop", "stop.circle", Look.advisor) { notebook.stopAsking() }
             } else {
-                button("Select", "lasso") { notebook.pickArea(in: document.id) }
-                button("Continue", "sparkles") { notebook.ask(.continue, on: document.pages[document.index].id) }
+                button("Help me continue", "sparkles", Look.advisor) { notebook.ask(.continue, on: document.pages[document.index].id) }
             }
             button("New page", "plus") { notebook.addPage(toWindow: document.id) }
-            button("Delete window", "trash") { confirmDelete = true }
+            Menu {
+                Button("Circle and ask", systemImage: "lasso.and.sparkles") { notebook.pickArea() }
+                Button("Copy as text", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = document.pages.map(\.words).joined(separator: "\n\n")
+                }
+                Button("Delete window", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 38, height: 38).contentShape(Rectangle())
+            }
+            .accessibilityLabel("More")
         }
         .padding(.horizontal, 4)
         .frame(height: 40)
-        .background(Color(white: 0.95))
+        .background(Look.bar)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(coordinateSpace: .named("windows"))
@@ -118,13 +126,7 @@ private struct NotebookWindow: View {
         notebook.bringToFront(document.id)
     }
 
-    private func button(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .frame(width: 38, height: 38)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(title)
+    private func button(_ title: String, _ icon: String, _ color: Color = Look.ink, action: @escaping () -> Void) -> some View {
+        IconButton(title: title, icon: icon, color: color, size: 38, action: action)
     }
 }

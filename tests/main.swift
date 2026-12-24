@@ -283,6 +283,75 @@ for box in badBoxes {
     check(PictureScale.pageRect(box: box, area: area, scale: 2) == nil, "bad box \(box) is refused")
 }
 
+// Pages, marks and two documents side by side
+var desk = Library([Document(name: "Notes", pages: [Page(), Page(), Page()])])
+let ids = desk.document.pages.map(\.id)
+desk.document.index = 1
+desk.move(ids[0], to: ids[2])
+check(desk.document.pages.map(\.id) == [ids[1], ids[2], ids[0]] && desk.document.index == 0, "a moved page, and the open page stays open")
+desk.move(ids[0], to: ids[1])
+check(desk.document.pages.map(\.id) == ids && desk.document.index == 1, "a page moves back")
+desk[page: ids[0]]?.notes = [AINote(text: "one", x: 0, y: 0)]
+desk[page: ids[0]]?.pictures = [Picture(frame: CGRect(x: 1, y: 2, width: 3, height: 4))]
+desk[page: ids[0]]?.marks = [Mark(kind: .mistake, title: "Sign", text: "Look", area: .zero)]
+let double = desk.duplicate(ids[0])
+check(desk.document.pages.count == 4 && desk.document.pages[1].id == double?.copy.id && double?.pictures.count == 1
+      && desk.document.pages[1].notes[0].id != desk.document.pages[0].notes[0].id
+      && desk.document.pages[1].pictures?[0].id != desk.document.pages[0].pictures?[0].id, "a copy of a page has its own ids")
+let beside = Document(name: "Beside")
+desk.add(beside)
+let main = desk.current
+desk.companion = beside.id
+desk.open(beside.id)
+check(desk.current == beside.id && desk.companion == main, "two documents change their places")
+check(try Library(data: JSONEncoder().encode(desk)) == desk, "marks, pictures and the second document are the same after a restart")
+desk.delete(main)
+check(desk.companion == nil, "a deleted document is not at the side")
+var page = Page()
+check(!page.needsReading, "an empty page needs no reading")
+page.written = Date()
+check(page.needsReading, "new ink needs reading")
+page.transcribed = page.written
+page.transcript = "the chain rule"
+check(!page.needsReading && page.words == "the chain rule", "the words of a page")
+
+// Search
+let shelfText = [
+    "The derivative of a function is the slope of the tangent.", "Integrals add small areas. The area below a curve.",
+    "The chain rule gives derivatives of nested functions.", "", "Matrices and vectors."
+]
+let index = TextIndex(shelfText)
+check(index.best(for: "Why is the slope a tangent?", count: 2).first == 0, "the best page for a question")
+check(Set(index.best(for: "derivative", count: 5)) == [0, 2], "one and many are the same word")
+check(index.best(for: "why is this", count: 5).isEmpty && TextIndex([]).best(for: "slope", count: 3).isEmpty, "no useful word finds nothing")
+let hits = TextIndex.find("chain RULE", in: shelfText)
+check(hits.map(\.page) == [2] && hits[0].snippet.contains("chain rule"), "the search finds exact words")
+check(TextIndex.find("x", in: shelfText).isEmpty, "one letter is not a search")
+
+// What the advisor remembers
+var learner = Learner()
+learner.remember(" Mixes up sine and cosine. ")
+learner.remember("mixes up sine and cosine.")
+learner.remember("  ")
+check(learner.facts == ["Mixes up sine and cosine."], "a fact is remembered one time")
+for i in 0..<60 { learner.remember("Fact \(i)") }
+check(learner.facts.count == Learner.mostFacts && learner.facts.last == "Fact 59", "the oldest facts go away")
+
+// The place of a new window
+let room = CGRect(x: 0, y: 0, width: 1024, height: 1200)
+for part in [
+    CGRect(x: 60, y: 200, width: 400, height: 80), CGRect(x: 560, y: 200, width: 400, height: 80), CGRect(x: 60, y: 200, width: 900, height: 80),
+    CGRect(x: 60, y: 1000, width: 900, height: 150)
+] {
+    let frame = WindowRoom.frame(beside: part, in: room)
+    check(!frame.intersects(part) && room.contains(frame), "a new window does not cover the part \(part)")
+}
+for size in [CGSize(width: 320, height: 400), CGSize(width: 700, height: 500)] {
+    let place = CGRect(origin: CGPoint(x: 300, y: 40), size: size)
+    check(place.contains(WindowRoom.frame(beside: place.insetBy(dx: 5, dy: 5), in: place)), "a window stays on a screen of \(size)")
+}
+check(RuledPaper.columns().first ?? -1 >= 0 && RuledPaper.columns().last ?? 9999 <= 1024 && RuledPaper.columns().count == 35, "squares on the paper")
+
 try typesetTests(CommandLine.arguments)
 
 exit(failures == 0 ? 0 : 1)

@@ -27,3 +27,25 @@ undo each of them. The design is in [the advisor](../design/advisor.md).
   notebook is the normal way to study. The windows on PDF pages stay.
 - AI notes were plain text. They are now Markdown with LaTeX.
 - The blue bar of an AI note is now green.
+
+## Decisions during the build
+
+| Decision | Reason |
+| --- | --- |
+| One Claude Code process waits for the next question | The first word comes after about 0.75 s and not 1.56 s |
+| Stop is a closed connection | The server needs no list of running questions, and an app that disappears stops Claude too |
+| Stop keeps the words that arrived | The user often stops because they have read enough |
+| Watch uses Sonnet and reading uses Haiku, both with low effort and in their own slot | They must be cheap, and they must never delay a direct question |
+| Watch waits for a pause of 3.5 s and at least 20 s between two looks, and shows no errors | The user did not ask, so it must not disturb |
+| A mark goes away when its ink is erased | The user corrected the line, so the remark is old |
+| The live answer covers the writing below it, and the writing moves one time at the end | Ink that moves with each new line disturbs the eye and fills the undo steps |
+| The page follows a live answer only until the user moves it | The user decides what is on the screen |
+| A formula, table row or sketch is never divided between two pages | A half formula is not readable |
+| An answer about a PDF page opens its small notebook immediately and beside the selected text | The user sees at once that something occurs, and can still read the text |
+| The conversation belongs to the document in the open tab | It is about this subject, and it is in the backup of this document |
+| The facts about the user are on the iPad, visible, and can be deleted | The user must know what the advisor knows |
+| Text search is the BM25 formula in the app | It is fast, needs no other software, and it is easy to test |
+| Pictures are files in the backup folder of their page | The page file stays small |
+| Protocol version 2: an old app and a new server do not work together | A stream has a different form. The app says that the server is old |
+| No green ink for the user | Green is the pen of the advisor |
+| A two-finger tap is Undo, three fingers are Redo, and a Pencil squeeze starts the circle tool | These are the usual gestures of drawing apps, and the hand stays at the page |

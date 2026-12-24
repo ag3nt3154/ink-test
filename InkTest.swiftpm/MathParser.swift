@@ -132,7 +132,7 @@ struct MathParser {
                 let part = MathNode.fraction(.row(items), below, line: name == "over", display: nil)
                 return name == "over" ? part : .fence("(", ")", part)
             }
-            guard let atom = atom(letters) else { continue }
+            guard let atom = self.atom(letters) else { continue }
             items.append(scripts(on: atom, letters))
         }
         return items.count == 1 ? items[0] : .row(items)

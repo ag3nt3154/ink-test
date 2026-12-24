@@ -1,0 +1,422 @@
+import PencilKit
+import SwiftUI
+
+/// The part of the conversation that Claude writes now. It is a separate object, because each word
+/// changes it, and only one small view must draw again.
+@MainActor
+final class ChatDraft: ObservableObject {
+    @Published var text = ""
+}
+
+/// What the user talks about in the panel: a part of a page.
+struct ChatTopic {
+    let page: UUID
+    let area: CGRect
+    let picture: UIImage
+}
+
+/// Things that the advisor does beside the direct questions: it watches, reads, talks, and writes
+/// study guides.
+extension Notebook {
+    private static var arguments: [String] { ProcessInfo.processInfo.arguments }
+    private static let pause: Double = arguments.contains("--fast") ? 1 : 3.5
+
+    // MARK: Watch
+
+    /// Looks at a page after a pause in the writing.
+    func watchSoon(_ page: Page) {
+        watchTask?.cancel()
+        guard watching, connection.isComplete else { return }
+        let id = page.id
+        // Two looks have some seconds between them, also if the user writes quickly.
+        let wait = max(Self.pause, 20 - Date().timeIntervalSince(lastLook))
+        watchTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            // A new task, because new ink stops the wait but must not stop the look.
+            Task { await self?.look(at: id) }
+        }
+    }
+
+    private func look(at id: UUID) async {
+        guard watching, !asking, !looking, let page = library[page: id] else { return }
+        let content = readable(page)
+        let since = [page.watched, page.answered].compactMap { $0 }.max()
+        let new = content.ink.strokes.filter { stroke in since.map { stroke.path.creationDate > $0 } ?? true }
+        // One dot or line is not a thought.
+        guard new.reduce(CGRect.null, { $0.union($1.renderBounds) }).width > 60 else { return }
+        looking = true
+        defer { looking = false }
+        lastLook = Date()
+        let sent = Date()
+        let scale = PictureScale.best(for: page.size)
+        var question = self.question(.watch, page: page, content: content, area: page.rect, scale: scale, picked: false)
+        if let since { question.newInk = newInk(content, since: since, scale: scale) }
+        if let old = page.marks, !old.isEmpty {
+            question.history = old.map { .init(role: "advisor", text: "Mark that you already made: \($0.title ?? ""): \($0.text)") }
+        }
+        await addContext(to: &question, page: page, words: page.transcript)
+        var found: [PCClient.Answer] = []
+        do {
+            for try await event in connection.client.ask(question) {
+                switch event {
+                case .note(let answer): found.append(answer)
+                case .text(let text): if !found.isEmpty { found[found.count - 1].text += text }
+                case .remember(let fact): learner.remember(fact)
+                case .end, .done: break
+                }
+            }
+        } catch {
+            return // The user did not ask, so an error is not important.
+        }
+        library[page: id]?.watched = sent
+        let ink = self.ink(of: id).strokes.map(\.renderBounds)
+        let marks = found.prefix(2).compactMap { answer -> Mark? in
+            guard let kind = answer.kind.flatMap(Mark.Kind.init(rawValue:)), !answer.text.isEmpty,
+                  let area = answer.box.flatMap({ PictureScale.pageRect(box: $0, area: page.rect, scale: scale) }),
+                  // The user possibly corrected it already.
+                  ink.contains(where: { $0.intersects(area) }) else { return nil }
+            return Mark(kind: kind, title: answer.title, text: answer.text, area: area)
+        }
+        guard !marks.isEmpty else { return saveLibrary() }
+        changePage(id) { $0.marks = Array((($0.marks ?? []) + marks).suffix(12)) }
+        showMarks(on: id)
+    }
+
+    func showMarks(on id: UUID) {
+        let marks = library[page: id]?.marks ?? []
+        views.forEach { $0.showMarks(marks, of: id) }
+    }
+
+    func removeMark(_ id: UUID, on page: UUID) {
+        changePage(page) { page in
+            page.marks?.removeAll { $0.id == id }
+            if page.marks?.isEmpty == true { page.marks = nil }
+        }
+        showMarks(on: page)
+    }
+
+    /// Opens a small card at the sign of a mark.
+    func showMark(_ id: UUID, on page: UUID, from source: UIView) {
+        guard let mark = library[page: page]?.marks?.first(where: { $0.id == id }),
+              var top = source.window?.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        let card = UIHostingController(rootView: MarkCard(mark: mark) { [weak top, weak self] action in
+            top?.dismiss(animated: true)
+            guard let self else { return }
+            switch action {
+            case .dismiss: removeMark(id, on: page)
+            case .discuss: discuss(mark, on: page)
+            case .put:
+                guard let now = library[page: page] else { return }
+                let row = self.row(for: nil, on: now, area: mark.area, scale: 1, picked: true)
+                removeMark(id, on: page)
+                printAnswers([(row, mark.title, mark.text)], on: page)
+            }
+        })
+        card.modalPresentationStyle = .popover
+        card.sizingOptions = .preferredContentSize
+        card.popoverPresentationController?.sourceView = source
+        card.popoverPresentationController?.sourceRect = source.bounds
+        card.popoverPresentationController?.permittedArrowDirections = [.left, .right, .up, .down]
+        top.present(card, animated: true)
+        if !mark.seen {
+            changePage(page) { page in
+                for i in page.marks?.indices ?? 0..<0 where page.marks?[i].id == id { page.marks?[i].seen = true }
+            }
+        }
+    }
+
+    // MARK: Read the handwriting
+
+    /// Reads pages with new ink when the user does not write.
+    func readSoon() {
+        readTask?.cancel()
+        guard learner.reads, connection.isComplete else { return }
+        readTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.pause * 8))
+            guard !Task.isCancelled else { return }
+            Task { await self?.readPages() }
+        }
+    }
+
+    private func readPages() async {
+        guard !reading else { return }
+        reading = true
+        defer { reading = false }
+        // The document on the screen is first. Some pages at a time are sufficient.
+        let first = [library.document] + library.windows(of: library.document)
+        for page in (first + library.documents).flatMap(\.pages).filter(\.needsReading).prefix(12) {
+            // Do not disturb an answer that the user waits for.
+            guard learner.reads, !asking, library[page: page.id]?.needsReading == true else { continue }
+            do { try await read(page.id) } catch { return }
+        }
+    }
+
+    /// Changes the handwriting of a page to text.
+    func read(_ id: UUID) async throws {
+        guard let page = library[page: id] else { return }
+        let content = readable(page)
+        let ink = content.ink.strokes
+        guard !ink.isEmpty else {
+            library[page: id]?.transcript = nil
+            library[page: id]?.transcribed = page.written
+            return
+        }
+        let question = PCClient.Question(
+            mode: .transcribe, image: PageRenderer.png(content, area: page.rect, scale: PictureScale.best(for: page.size))
+        )
+        let text = try await connection.client.text(question)
+        // The page can have newer ink now. Then it is read again.
+        library[page: id]?.transcript = text
+        library[page: id]?.transcribed = page.written
+        pageChanged(id)
+        saveLibrary()
+    }
+
+    // MARK: Study guide
+
+    /// Makes a new notebook from all notes in the open document.
+    func makeStudyGuide() {
+        guard ready() else { return }
+        saveNow()
+        let source = library.document
+        let sheets = source.pages.flatMap { page in [page] + library.windows(onPage: page.id).flatMap(\.pages) }
+        let written = sheets.filter { !ink(of: $0.id).strokes.isEmpty || !$0.notes.isEmpty }
+        guard !written.isEmpty else {
+            message = "There are no notes in this document. Write something first."
+            return
+        }
+        asking = true
+        let (model, effort) = (self.model, self.effort)
+        askTask = Task {
+            var guide: UUID?
+            defer {
+                if let page = guide.flatMap({ library[document: $0]?.pages.last }) { showLive([], on: page.id) }
+                progress = nil
+                asking = false
+                askTask = nil
+                saveLibrary()
+            }
+            do {
+                for (i, page) in written.enumerated() where page.transcript == nil || library[page: page.id]?.needsReading == true {
+                    progress = "Reading page \(i + 1) of \(written.count)"
+                    try await read(page.id)
+                    try Task.checkCancellation()
+                }
+                progress = "Writing the study guide"
+                var question = PCClient.Question(mode: .summary)
+                question.style = learner.style.rawValue
+                question.learner = learner.about.isEmpty ? nil : learner.about
+                question.facts = learner.facts.isEmpty ? nil : learner.facts
+                question.document = "the \(source.isPDF ? "textbook" : "notebook") \"\(source.name)\""
+                var room = 300_000
+                question.pages = written.compactMap { page -> PCClient.Text? in
+                    let text = String((library[page: page.id]?.words ?? "").prefix(room))
+                    room -= text.count
+                    let owner = library.document(ofPage: page.id)
+                    let place = owner?.window?.page ?? page.id
+                    let number = (source.pages.firstIndex { $0.id == place } ?? 0) + 1
+                    return text.isEmpty ? nil : PCClient.Text(name: source.name, number: number, text: text, kind: .notebook)
+                }
+                if source.isPDF, let book = await BookText.shared.book(source.id, file: pdfURL(source.id)) {
+                    question.contents = book.contents.isEmpty ? nil : book.contents
+                }
+                try await choose(&question, model: model, effort: effort)
+
+                let document = Document(name: "\(source.name) – Study guide")
+                add(document)
+                guide = document.id
+                func end() -> (page: Page, row: Int)? {
+                    guard let page = library[document: document.id]?.pages.last else { return nil }
+                    let row = rowAtEnd(of: page)
+                    return (page, row == 0 ? 0 : row + 1)
+                }
+                var card: LiveCard?
+                if let place = end() { showLive([LiveCard(row: place.row)], on: place.page.id) }
+                var shown = Date.distantPast
+                for try await event in connection.client.ask(question) {
+                    guard let place = end() else { break }
+                    switch event {
+                    case .note(let answer): card = LiveCard(title: answer.title, row: place.row)
+                    case .text(let text):
+                        card?.text += text
+                        // The words come faster than the screen needs them.
+                        guard Date().timeIntervalSince(shown) > 0.08 else { continue }
+                    case .end:
+                        guard let done = card else { continue }
+                        card = nil
+                        showLive([], on: place.page.id)
+                        printAnswers([(done.row, done.title, done.text)], on: place.page.id)
+                        continue
+                    case .remember(let fact): learner.remember(fact)
+                    case .done(let model): lastModel = model
+                    }
+                    shown = Date()
+                    showLive(card.map { [$0] } ?? [], on: place.page.id, follow: true)
+                }
+                if Task.isCancelled, let card, !card.text.isEmpty, let place = end() {
+                    printAnswers([(card.row, card.title, card.text)], on: place.page.id)
+                }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { message = error.localizedDescription }
+            }
+        }
+    }
+
+    // MARK: Conversation
+
+    /// The conversation belongs to the document in the open tab.
+    var chat: [ChatTurn] { library.document.chat ?? [] }
+
+    func discuss(_ area: CGRect, on id: UUID) {
+        guard let page = library[page: id] else { return }
+        let area = area.insetBy(dx: -10, dy: -10).intersection(page.rect).integral
+        guard !area.isNull, let picture = UIImage(data: PageRenderer.png(readable(page), area: area, scale: 2)) else { return }
+        cancelPicking()
+        chatTopic = ChatTopic(page: id, area: area, picture: picture)
+        panelOpen = true
+    }
+
+    func discuss(note id: UUID) {
+        guard let note = self.note(id), let page = library.page(ofNote: id) else { return }
+        discuss(note.frame, on: page.id)
+    }
+
+    private func discuss(_ mark: Mark, on page: UUID) {
+        discuss(mark.area.insetBy(dx: -20, dy: -20), on: page)
+        // The user sees in the conversation what the mark said.
+        addTurn(ChatTurn(byUser: false, text: [mark.title.map { "**\($0)**" }, mark.text].compactMap { $0 }.joined(separator: "\n\n"), page: page))
+        removeMark(mark.id, on: page)
+    }
+
+    private func addTurn(_ turn: ChatTurn, to document: UUID? = nil) {
+        let id = document ?? library.current
+        library.change(id) { $0.chat = Array((($0.chat ?? []) + [turn]).suffix(200)) }
+        documentChanged(id)
+        saveLibrary()
+    }
+
+    func clearChat() {
+        chatTask?.cancel()
+        library.document.chat = nil
+        documentChanged(library.current)
+        saveLibrary()
+    }
+
+    func say(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !chatting else { return }
+        guard connection.isComplete else {
+            needsConnection = true
+            return
+        }
+        saveNow()
+        let topic = chatTopic
+        guard let page = topic.flatMap({ library[page: $0.page] }) ?? library[page: focusPage.id] else { return }
+        let document = library.current
+        let history = chat.suffix(16).map { PCClient.Message(role: $0.byUser ? "user" : "advisor", text: $0.text) }
+        addTurn(ChatTurn(byUser: true, text: text, page: page.id))
+        let area = topic?.area ?? page.rect
+        let scale = PictureScale.best(for: area.size)
+        var question = self.question(.chat, page: page, content: readable(page), area: area, scale: scale, picked: topic != nil)
+        question.prompt = String(text.prefix(PCClient.maxText))
+        question.history = history.isEmpty ? nil : Array(history)
+        chatTopic = nil
+        chatting = true
+        draft.text = ""
+        let (model, effort) = (self.model, self.effort)
+        chatTask = Task { [question] in
+            var question = question
+            var answer = ""
+            var shown = Date.distantPast
+            var problem: Error?
+            do {
+                await addContext(to: &question, page: page, words: text)
+                try await choose(&question, model: model, effort: effort)
+                for try await event in connection.client.ask(question) {
+                    switch event {
+                    case .text(let part):
+                        answer += part
+                        if Date().timeIntervalSince(shown) > 0.06 {
+                            shown = Date()
+                            draft.text = answer
+                        }
+                    case .note(let note): if !answer.isEmpty { answer += "\n\n" + (note.title.map { "**\($0)**\n\n" } ?? "") }
+                    case .remember(let fact): learner.remember(fact)
+                    case .done(let model): lastModel = model
+                    case .end: break
+                    }
+                }
+            } catch {
+                problem = error
+            }
+            if !answer.isEmpty { addTurn(ChatTurn(byUser: false, text: answer, page: page.id), to: document) }
+            chatting = false
+            draft.text = ""
+            if let problem, !Task.isCancelled { message = problem.localizedDescription }
+        }
+    }
+
+    /// Prints a message of the advisor on the page that the user looks at.
+    func putOnPage(_ turn: ChatTurn) {
+        let page = focusPage
+        if page.pdfPage != nil {
+            addWindow(on: page.id, area: page.rect.insetBy(dx: 0, dy: page.rect.height * 0.4), title: "From the conversation", answer: turn.text)
+        } else {
+            printAnswers([(rowAtEnd(of: page), nil, turn.text)], on: page.id)
+        }
+    }
+
+    // MARK: Search and export
+
+    struct Found: Identifiable {
+        let id = UUID()
+        let document: Document
+        let page: UUID?
+        let number: Int
+        let snippet: String
+    }
+
+    /// Looks in the names, the handwriting, the answers and the printed text of the PDF files.
+    func find(_ words: String) async -> [Found] {
+        var result: [Found] = []
+        for document in library.documents where document.window == nil {
+            if document.name.localizedCaseInsensitiveContains(words) {
+                result.append(Found(document: document, page: nil, number: 0, snippet: "Name"))
+            }
+            let notes = document.pages.map { page in
+                ([page.words] + library.windows(onPage: page.id).flatMap { $0.pages.map(\.words) }).joined(separator: "\n")
+            }
+            for hit in TextIndex.find(words, in: notes, most: 20) {
+                result.append(Found(document: document, page: document.pages[hit.page].id, number: hit.page + 1, snippet: hit.snippet))
+            }
+            if document.isPDF, let book = await BookText.shared.book(document.id, file: pdfURL(document.id)) {
+                for hit in TextIndex.find(words, in: book.index.pages, most: 30) where document.pages.indices.contains(hit.page) {
+                    result.append(Found(document: document, page: document.pages.first { $0.pdfPage == hit.page }?.id, number: hit.page + 1, snippet: hit.snippet))
+                }
+            }
+            if Task.isCancelled { return [] }
+        }
+        return result
+    }
+
+    /// The handwriting that the advisor read, and all answers, as one Markdown file.
+    func exportMarkdown() -> URL? {
+        saveNow()
+        let document = library.document
+        var text = "# \(document.name)\n"
+        for (i, page) in document.pages.enumerated() {
+            let parts = ([page] + library.windows(onPage: page.id).flatMap(\.pages)).flatMap { page -> [String] in
+                let answers = page.notes.filter { ($0.printed?.from ?? 0) == 0 }.map { note in
+                    [note.title.map { "**\($0)**" }, note.text].compactMap { $0 }.joined(separator: "\n\n")
+                }
+                return ([page.transcript ?? ""] + answers).filter { !$0.isEmpty }
+            }
+            if !parts.isEmpty { text += "\n## Page \(i + 1)\n\n" + parts.joined(separator: "\n\n") + "\n" }
+        }
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(document.fileName).md")
+        return write(Data(text.utf8), to: url) ? url : nil
+    }
+}
