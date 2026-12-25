@@ -86,10 +86,16 @@ def read_picture(request, name):
     return data
 
 
+class UnknownMode(ValueError):
+    """An app of another version asks for something that this server does not have."""
+
+
 def read_question(request):
     mode, style = request.get("mode", "ask"), request.get("style", "balanced")
-    if mode not in list(MODES) or style not in list(STYLES):
-        raise ValueError("unknown option")
+    if mode not in list(MODES):
+        raise UnknownMode("unknown mode")
+    if style not in list(STYLES):
+        raise ValueError("unknown style")
     png = read_picture(request, "image")
     if png is None and mode != "summary":
         raise ValueError("no picture")
@@ -168,7 +174,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             request = json.loads(body)
             question = read_question(request)
-        except (ValueError, KeyError, TypeError, AttributeError, binascii.Error):
+        except UnknownMode:
+            print("Refused: the app and the ink server do not have the same version.")
+            return self.reply(400, {"error": "The app on the iPad and the ink server do not have the same version. "
+                                             "Get the newest version of the app, and start the server again."})
+        except (ValueError, KeyError, TypeError, AttributeError, binascii.Error) as e:
+            print(f"Refused: {type(e).__name__}: {str(e)[:100]}")
             return self.reply(400, {"error": "The request is not correct."})
         # These go into a command line, so only the names in our own lists are permitted.
         options = self.server.options

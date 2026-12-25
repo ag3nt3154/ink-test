@@ -94,6 +94,13 @@ def test_bad_question_details_are_refused(server, extra):
     assert server.calls == []
 
 
+@pytest.mark.parametrize("mode", ["continue", "hint", "check", "quiz"])
+def test_an_old_app_is_told_to_update(server, capsys, mode):
+    status, body = call(server, "/ask", picture() | {"mode": mode})
+    assert status == 400 and "app on the iPad" in body["error"] and "version" in body["error"]
+    assert "Refused" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("choice", [
     {"model": "unknown"}, {"model": "--dangerously-skip-permissions"}, {"model": 5}, {"model": ["opus"]},
     {"effort": "huge"}, {"effort": {}},
