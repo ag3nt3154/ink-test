@@ -72,6 +72,9 @@ undo each of them. The design is in [the advisor](../design/advisor.md).
 | A red margin line 24 mm from the left on full notebook pages, and answers start at its right | The user asked for it. The place is on a line of the squares |
 | No margin on blank paper, small windows and PDF pages | They need their width, and a PDF has its own margin |
 | Old ink and old answers do not move for the margin | Writing must stay where the user put it |
+| Summarize makes a clean copy that adds nothing, and a conversation becomes the question and the correct answer | The user found the first version, a study guide, too much |
+| Summarize sends pictures of the pages | Text alone lost the order of the ink and the answers |
+| Plain HTTP is permitted only to local addresses and to 100.64.0.0/10 (Tailscale) | iOS blocks other addresses, and Tailscale encrypts the data |
 | Summarize makes a clean notebook, and the PC files it in the user's wiki as PDF and entry | The user asked for it. See [the design](../design/clean-notebook-and-markdown.md) |
 | The PC writes to Google Drive, not the iPad | Claude is on the PC in any case, and the iPad needs a sign-in or a tap in the file picker each time |
 | The server writes the wiki files, and Claude only suggests the place | Page text is untrusted, so Claude has no tools |

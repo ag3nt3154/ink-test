@@ -11,7 +11,8 @@ Requested on 2026-12-25. Status: built, waits for the iPad test. See also [the a
 
 ## Summarize
 
-1. Haiku reads the pages that have new ink. Opus rewrites all notes as a clean and refactored notebook.
+1. The app sends a picture of each page with notes, and the exact text of the printed answers. After 30
+   pages or 20 MB it sends the text that Haiku read. Opus makes a clean copy of the notes.
 2. The app opens the new notebook at once and shows each section while Claude writes it.
 3. When it is complete, the app sends its Markdown and its PDF to `POST /wiki` on the PC.
 4. The server asks Claude (Sonnet, low effort, no tools) for a topic, a title, a description, tags and
@@ -26,6 +27,22 @@ is not sent.
 The vault folder is a setting of the server: `--wiki <folder>`, given one time. It is in
 `~/.ink-server/wiki.txt`, not in this repo. The vault can be in Google Drive for desktop. The server then
 writes directly there and keeps no other copy.
+
+### Rules for the clean copy
+
+The user wants a clean copy of the content and not a study guide (2026-12-25). The first version added an
+overview, reasons, examples and questions, and the user found that this was too much.
+
+- The order and the words of the user stay. Claude corrects only spelling and slips, and adds nothing.
+- A conversation becomes its result: the question and the correct answer. Wrong attempts, hints,
+  corrections and praise go away. With no correct answer, the question gets "(open)".
+- An explanation that the user asked for stays, but only the part that answers the question.
+- A wrong statement outside a conversation stays and gets "(?)".
+- The learner profile and the remembered facts are not sent, because they invite additions.
+
+Pictures are necessary: the text of a page has all handwriting first and then all answers, so it does not
+show which answer belongs to which question. In the text, each part now has the name of its writer.
+The server has version 3 for this, and the app asks the user to start an old server again.
 
 ### Rules for the files
 
