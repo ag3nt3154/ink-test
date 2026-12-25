@@ -1,7 +1,7 @@
 ---
 title: Mac builds on GitHub
 description: What to do when GitHub has no free Mac, and how a push starts or cancels a build
-tags: [github-actions, macos-26, runner, queue, rerun, xcodebuild, swift]
+tags: [github-actions, macos-26, runner, queue, rerun, type-check, slow-expression, swift-playground, xcodebuild, swift]
 updated: 2026-12-25
 ---
 
@@ -26,3 +26,8 @@ Swift does not compile on the Windows PC, so each check of the app needs a Mac a
   two times stops the build.
 - The simulator test of text select uses simple text only. Pages with two columns or many formulas
   have no automatic test.
+- **"Unable to type-check this expression in reasonable time" on the iPad, but not on the Mac.** The iPad is
+  slower, and the limit is a time. On 2026-12-25 this stopped version 1.0 in `Search.swift`. Divide a long
+  formula into small steps, and write the type (`let x: CGFloat = …`). Do not mix `Double`, `CGFloat` and
+  plain numbers in one formula or closure. The step "Check the types of the app" now lists each expression
+  above 60 ms on the Mac and fails from 200 ms.

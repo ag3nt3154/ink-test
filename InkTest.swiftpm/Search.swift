@@ -40,13 +40,24 @@ struct TextIndex {
     func best(for question: String, count: Int) -> [Int] {
         let wanted = Set(Self.words(question))
         guard !wanted.isEmpty, !pages.isEmpty else { return [] }
-        let average = max(1, Double(lengths.reduce(0, +)) / Double(pages.count))
-        let scores = pages.indices.map { i -> Double in
-            wanted.reduce(0) { sum, word in
-                guard let n = counts[i][word] else { return sum }
-                let rare = log(1 + (Double(pages.count) - Double(spread[word] ?? 0) + 0.5) / (Double(spread[word] ?? 0) + 0.5))
-                let n1 = Double(n)
-                return sum + rare * n1 * 2.2 / (n1 + 1.2 * (0.25 + 0.75 * Double(lengths[i]) / average))
+        // Small steps with types: the compiler on the iPad stops at one long formula.
+        let total: Double = Double(pages.count)
+        let letters: Double = Double(lengths.reduce(0, +))
+        let average: Double = max(1, letters / total)
+        var rare: [String: Double] = [:]
+        for word in wanted {
+            let having: Double = Double(spread[word] ?? 0)
+            let odds: Double = (total - having + 0.5) / (having + 0.5)
+            rare[word] = log(1 + odds)
+        }
+        var scores = [Double](repeating: 0, count: pages.count)
+        for i in pages.indices {
+            let long: Double = Double(lengths[i]) / average
+            let limit: Double = 1.2 * (0.25 + 0.75 * long)
+            for word in wanted {
+                guard let found = counts[i][word], let weight = rare[word] else { continue }
+                let n: Double = Double(found)
+                scores[i] += weight * n * 2.2 / (n + limit)
             }
         }
         return Array(pages.indices.filter { scores[$0] > 0 }.sorted { scores[$0] > scores[$1] }.prefix(count))

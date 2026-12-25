@@ -237,8 +237,13 @@ struct PicturePlan: Equatable {
     static func part(_ rect: CGRect, visible: CGRect, scale: CGFloat) -> PicturePlan? {
         let seen = visible.intersection(rect)
         guard !seen.isNull, seen.width > 0, seen.height > 0 else { return nil }
-        var more = 0.25
-        while more > 0.01, seen.width * seen.height * scale * scale * (1 + 2 * more) * (1 + 2 * more) > mostPixels { more /= 2 }
+        let seenPixels: CGFloat = seen.width * seen.height * scale * scale
+        var more: CGFloat = 0.25
+        while more > 0.01 {
+            let wider: CGFloat = 1 + 2 * more
+            if seenPixels * wider * wider <= mostPixels { break }
+            more /= 2
+        }
         let area = seen.insetBy(dx: -seen.width * more, dy: -seen.height * more).intersection(rect)
         let pixels = CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale).integral
         return PicturePlan(

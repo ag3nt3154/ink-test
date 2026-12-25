@@ -406,8 +406,18 @@ struct MathLayout {
         let width = max(core.width, top?.width ?? 0, bottom?.width ?? 0)
         var result = MathBox()
         result.add(core, x: (width - core.width) / 2)
-        if let top { result.add(top, x: (width - top.width) / 2 + core.lean / 2, y: core.ascent + em * 0.16 + top.descent) }
-        if let bottom { result.add(bottom, x: (width - bottom.width) / 2 - core.lean / 2, y: -core.descent - em * 0.16 - bottom.ascent) }
+        let lean: CGFloat = core.lean / 2
+        let space: CGFloat = em * 0.16
+        if let top {
+            let x: CGFloat = (width - top.width) / 2 + lean
+            let y: CGFloat = core.ascent + space + top.descent
+            result.add(top, x: x, y: y)
+        }
+        if let bottom {
+            let x: CGFloat = (width - bottom.width) / 2 - lean
+            let y: CGFloat = core.descent + space + bottom.ascent
+            result.add(bottom, x: x, y: -y)
+        }
         result.width = width
         return result
     }

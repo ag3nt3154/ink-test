@@ -267,9 +267,12 @@ extension Notebook {
             let base = Rows(PageGeometry.size).top(line.row + 1) - 6
             return (0..<line.words).map { word in
                 let points = (0..<60).map { i -> PKStrokePoint in
-                    let (t, seed) = (Double(i) / 60, Double(word * 7 + line.row * 13))
-                    let x = 60 + Double(word) * 92 + t * 74
-                    let y = base - 7 - 6 * sin(t * 31 + seed) - 5 * abs(sin(t * 9 + seed * 2))
+                    let t: Double = Double(i) / 60
+                    let seed: Double = Double(word * 7 + line.row * 13)
+                    let x: Double = 60 + Double(word) * 92 + t * 74
+                    let small: Double = 6 * sin(t * 31 + seed)
+                    let large: Double = 5 * abs(sin(t * 9 + seed * 2))
+                    let y: Double = Double(base) - 7 - small - large
                     return PKStrokePoint(location: CGPoint(x: x, y: y), timeOffset: t, size: CGSize(width: 2.6, height: 2.6),
                                          opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
                 }

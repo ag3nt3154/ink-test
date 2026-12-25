@@ -105,7 +105,7 @@ enum Markdown {
                 continue
             }
             if let (sign, rest) = item(trimmed) {
-                let level = min(3, line.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) } / 2)
+                let level = min(3, Self.indent(line) / 2)
                 result.append(.item(sign: sign, level: level, inlines(rest, complete: complete)))
                 continue
             }
@@ -121,6 +121,15 @@ enum Markdown {
             result.append(.paragraph(inlines(trimmed, complete: complete)))
         }
         return result
+    }
+
+    /// The spaces at the start of a line. A tab is four spaces.
+    private static func indent(_ line: String) -> Int {
+        var count = 0
+        for letter in line {
+            if letter == " " { count += 1 } else if letter == "\t" { count += 4 } else { break }
+        }
+        return count
     }
 
     private static func item(_ line: String) -> (String, String)? {

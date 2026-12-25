@@ -432,23 +432,32 @@ enum SVGPath {
         guard rx > 0, ry > 0, a != b else { return [b] }
         let (c, s) = (cos(turn), sin(turn))
         let (dx, dy) = ((a.x - b.x) / 2, (a.y - b.y) / 2)
-        let (x, y) = (c * dx + s * dy, -s * dx + c * dy)
-        let grow = max(1, (x * x / (rx * rx) + y * y / (ry * ry)).squareRoot())
-        let (rx, ry) = (rx * grow, ry * grow)
-        let below = rx * rx * y * y + ry * ry * x * x
-        let above = max(0, rx * rx * ry * ry - below)
-        let factor = (below > 0 ? (above / below).squareRoot() : 0) * (large == sweep ? -1 : 1)
-        let (cx, cy) = (factor * rx * y / ry, -factor * ry * x / rx)
-        let center = CGPoint(x: c * cx - s * cy + (a.x + b.x) / 2, y: s * cx + c * cy + (a.y + b.y) / 2)
-        let first = atan2((y - cy) / ry, (x - cx) / rx)
-        var angle = atan2((-y - cy) / ry, (-x - cx) / rx) - first
+        // Small steps with types, because long formulas stop the compiler on the iPad.
+        let x: CGFloat = c * dx + s * dy
+        let y: CGFloat = c * dy - s * dx
+        let (wide, high): (CGFloat, CGFloat) = (x / rx, y / ry)
+        let grow: CGFloat = max(1, (wide * wide + high * high).squareRoot())
+        let (rx, ry): (CGFloat, CGFloat) = (rx * grow, ry * grow)
+        let (ry_x, rx_y): (CGFloat, CGFloat) = (ry * x, rx * y)
+        let below: CGFloat = rx_y * rx_y + ry_x * ry_x
+        let area: CGFloat = rx * ry
+        let above: CGFloat = max(0, area * area - below)
+        let root: CGFloat = below > 0 ? (above / below).squareRoot() : 0
+        let factor: CGFloat = large == sweep ? -root : root
+        let cx: CGFloat = factor * rx_y / ry
+        let cy: CGFloat = -factor * ry_x / rx
+        let (middleX, middleY): (CGFloat, CGFloat) = ((a.x + b.x) / 2, (a.y + b.y) / 2)
+        let center = CGPoint(x: c * cx - s * cy + middleX, y: s * cx + c * cy + middleY)
+        let first: CGFloat = atan2((y - cy) / ry, (x - cx) / rx)
+        var angle: CGFloat = atan2((-y - cy) / ry, (-x - cx) / rx) - first
         if sweep, angle < 0 { angle += 2 * .pi }
         if !sweep, angle > 0 { angle -= 2 * .pi }
         let count = max(2, Int(abs(angle) * 12))
-        return (1...count).map { i in
+        return (1...count).map { i -> CGPoint in
             if i == count { return b }
-            let t = first + angle * CGFloat(i) / CGFloat(count)
-            let (px, py) = (rx * cos(t), ry * sin(t))
+            let t: CGFloat = first + angle * CGFloat(i) / CGFloat(count)
+            let px: CGFloat = rx * cos(t)
+            let py: CGFloat = ry * sin(t)
             return CGPoint(x: center.x + c * px - s * py, y: center.y + s * px + c * py)
         }
     }
