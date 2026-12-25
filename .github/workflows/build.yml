@@ -51,6 +51,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           xcodebuild -version
+          find "$(xcode-select -p)" -path '*AppleProductTypes*' -name '*.swiftinterface' | head -1 | xargs grep -n -A14 -E 'struct (AppTransportSecurityConfiguration|ExceptionDomain)|ExceptionDomain' | head -120 || true
           mkdir -p "$RUNNER_TEMP/out"
           UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
           test "$UDID" != "null"
@@ -63,6 +64,29 @@ jobs:
           xcodebuild build -scheme InkTest -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" \
             -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGNING_ALLOWED=NO -quiet
+
+      # iOS blocks plain HTTP to an address that is not local. Tailscale uses 100.64.0.0/10.
+      - name: Test the connection to a Tailscale address
+        if: ${{ !cancelled() }}
+        run: |
+          OUT="$RUNNER_TEMP/out"
+          APP=$(find "$RUNNER_TEMP/sim/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          plutil -extract NSAppTransportSecurity json -o - "$APP/Info.plist"; echo
+          sudo ifconfig lo0 alias 100.64.0.1
+          python3 -u ../server/ink_server.py --demo --host 100.64.0.1 --port 8767 --code ci-code > "$OUT/tailscale-server.log" 2>&1 &
+          SERVER=$!
+          for i in $(seq 40); do curl -s -o /dev/null -m 2 http://100.64.0.1:8767/ && break; sleep 1; done
+          xcrun simctl bootstatus "$UDID"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" --sample-ask -test-address 100.64.0.1:8767 -test-code ci-code
+          for i in $(seq 30); do grep -q "ask: .* picture" "$OUT/tailscale-server.log" && break; sleep 1; done
+          xcrun simctl io "$UDID" screenshot "$OUT/0-tailscale.png"
+          # The next test needs a new install.
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          xcrun simctl uninstall "$UDID" "$BUNDLE_ID"
+          kill $SERVER
+          cat "$OUT/tailscale-server.log"
+          grep -q "ask: .* picture" "$OUT/tailscale-server.log"
 
       - name: Test ask, save and load with a demo PC server
         if: ${{ !cancelled() }}
