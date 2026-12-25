@@ -22,6 +22,7 @@ from pathlib import Path
 
 from advisor import BACKGROUND, MODES, STYLES, AIError, ClaudeCode, NoteReader, Question, demo_ai
 from page_backup import Backup, BackupError, PageNotFound
+from wiki import Wiki, WikiError, read_suggestion
 
 MAX_BODY = 40 * 1024 * 1024
 MAX_PDF = 1024 * 1024 * 1024
@@ -31,6 +32,7 @@ MAX_PAGES = 600_000  # The text of other pages, in one request.
 VERSION = 2  # The app needs at least this version.
 CODE_FILE = Path.home() / ".ink-server" / "code.txt"
 BACKUP_SETTING = CODE_FILE.with_name("backup.txt")
+WIKI_SETTING = CODE_FILE.with_name("wiki.txt")
 CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # No letters that look the same.
 
 # The short names always select the newest version that this Claude Code knows.
@@ -135,6 +137,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.authorized():
             if self.path == "/health":
                 self.reply(200, {"ok": True, "version": VERSION, "backup": self.server.backup is not None,
+                                 "wiki": self.server.wiki is not None,
                                  **self.server.options})
             elif self.is_backup():
                 self.answer_backup(None)
@@ -158,6 +161,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.is_backup():
             return self.answer_backup(body)
+        if self.path == "/wiki":
+            return self.file_notebook(body)
         if self.path != "/ask":
             return self.reply(404, {"error": "Unknown address."})
         try:
@@ -219,6 +224,37 @@ class Handler(BaseHTTPRequestHandler):
             return None
         print(f"{question.mode}: {describe(question)}, {notes} notes ({model}, {effort} effort, "
               f"first word {first or 0:.1f} s, all {time.monotonic() - started:.1f} s)")
+
+    def file_notebook(self, body):
+        """A clean notebook goes into the wiki: its text, and its PDF beside the other sources."""
+        wiki = self.server.wiki
+        if wiki is None:
+            return self.reply(404, {"error": "The PC has no wiki folder. Start the server with --wiki."})
+        try:
+            data = json.loads(body)
+            text, name = read_text(data, "text", MAX_PAGES) or "", read_text(data, "name", 500) or "Notebook"
+            pdf = base64.b64decode(data["pdf"], validate=True)
+            index = wiki.index()
+            entry, document = wiki.save(data["id"], name, text, pdf, self.suggest(name, text, index))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.reply(400, {"error": "The notebook did not arrive correctly."})
+        except WikiError as e:
+            print(f"Wiki failed: {e}")
+            return self.reply(500, {"error": str(e)})
+        print("wiki: saved one notebook")
+        self.reply(200, {"entry": entry, "pdf": document})
+
+    def suggest(self, name, text, index):
+        """The place in the wiki. A notebook must not get lost because Claude gave no answer."""
+        question = Question(mode="catalog", contents=index or None,
+                            pages=[{"name": name, "number": 1, "text": text, "kind": "notebook"}])
+        try:
+            with self.server.background_lock:
+                pieces = self.server.ai(question, *BACKGROUND["catalog"])
+                return read_suggestion("".join(piece.get("text", "") for piece in pieces))
+        except AIError as e:
+            print(f"catalog failed: {e}")
+            return {}
 
     def event(self, data):
         self.wfile.write(json.dumps(data).encode() + b"\n")
@@ -333,10 +369,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(host, port, code, ai, options=None, backup=None):
+def make_server(host, port, code, ai, options=None, backup=None, wiki=None):
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
-    httpd.options, httpd.backup = options or make_options(), backup
+    httpd.options, httpd.backup, httpd.wiki = options or make_options(), backup, wiki
     httpd.code, httpd.ai = code, ai
     # An answer that the user waits for never waits for work in the background.
     httpd.ai_lock, httpd.background_lock = threading.Semaphore(2), threading.Semaphore(1)
@@ -354,7 +390,7 @@ def load_code(path=CODE_FILE):
     return code
 
 
-def backup_folder(path, setting=BACKUP_SETTING):
+def saved_folder(path, setting):
     """Remembers the folder, so that the user gives it only once."""
     if path:
         setting.parent.mkdir(parents=True, exist_ok=True)
@@ -382,18 +418,22 @@ def main():
     p.add_argument("--code", help="use this pairing code, not the saved one")
     p.add_argument("--demo", action="store_true", help="return sample notes and do not use Claude Code")
     p.add_argument("--backup", help="folder for copies of the pages (the server remembers it)")
+    p.add_argument("--wiki", help="folder of the vault for the clean notebooks (the server remembers it)")
     args = p.parse_args()
     code = args.code or load_code()
     ai = demo_ai if args.demo else ClaudeCode()
-    folder = backup_folder(args.backup)
+    if args.wiki and not (Path(args.wiki) / "wiki" / "knowledge").is_dir():
+        p.error("this vault has no folder wiki/knowledge")
+    folder, vault = saved_folder(args.backup, BACKUP_SETTING), saved_folder(args.wiki, WIKI_SETTING)
     httpd = make_server(args.host, args.port, code, ai, make_options(args.model, args.effort),
-                        Backup(folder) if folder else None)
+                        Backup(folder) if folder else None, Wiki(vault) if vault else None)
     print(f"Ink server is ready{' in DEMO mode' if args.demo else ''}. Type this into the iPad app:")
     print(f"  Address:      {local_address()}:{args.port}")
     print(f"  Pairing code: {code}")
     print(f"  Backup:       {folder or 'off (add --backup <folder>)'}")
-    if folder and not folder.parent.exists():
-        print("  WARNING: the drive or the folder above it does not exist now.")
+    print(f"  Wiki:         {vault or 'off (add --wiki <folder>)'}")
+    if folder and not folder.parent.exists() or vault and not vault.exists():
+        print("  WARNING: a drive or a folder does not exist now.")
     print("Press Ctrl+C to stop.", flush=True)
     try:
         httpd.serve_forever()

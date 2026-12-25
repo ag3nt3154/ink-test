@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import ImageIO
+import PDFKit
 
 /// Draws on white with y down, as a page does.
 func canvas(_ width: Int, _ height: Int, scale: CGFloat = 2, _ draw: (CGContext) -> Void) -> CGContext? {
@@ -119,6 +120,44 @@ func typesetTests(_ arguments: [String]) throws {
     let (plain, power, index) = (ink("x"), ink("x²"), ink("x₂"))
     check(power.top < plain.top - 1 && abs(power.bottom - plain.bottom) < 1, "a power is above the line")
     check(index.bottom > plain.bottom + 1, "an index is below the line")
+
+    // Markdown files
+    func sections(_ text: String) -> [MarkdownBook.Section] { MarkdownBook.sections(of: text) }
+    func one(_ text: String) -> String { sections(text).first?.text ?? "" }
+    check(MarkdownBook.title(of: "---\ntitle: \"A b\"\ntags: [x]\n---\n# C") == "A b" && MarkdownBook.title(of: "# C") == nil, "the title in the properties")
+    check(sections("---\ntitle: A\n---\nintro\n\n# One #\ntext\n### Two\nmore") == [
+        .init(level: 0, title: "", text: "intro"), .init(level: 1, title: "One", text: "text"), .init(level: 3, title: "Two", text: "more")
+    ], "the parts of a file")
+    check(sections("Title\n=====\ntext").last == .init(level: 1, title: "Title", text: "text"), "a heading with a line below it")
+    check(one("See [[Limit|the limit]], [[Chain rule]] and ![[a.png]] ==now== `[[x]]`")
+        == "See the limit, Chain rule and *Picture: a.png* **now** `[[x]]`", "the links of Obsidian, but not in code")
+    check(one("> [!note] Remember\n> this") == "> **Remember**\n> this", "a colored box")
+    check(one("a <!-- b\nc --> d") == "a\n d", "remarks are not visible")
+    check(one("```py\n# no heading\n[[x]]\n```\nend") == "```py\n# no heading\n[[x]]\n```\nend", "code stays as it is")
+    check(one("~~~\n```\n~~~").hasPrefix("```\n"), "code with waves")
+    check(one("a | b\n--- | ---\n1 | 2") == "| a | b\n| --- | ---\n| 1 | 2", "a table with no bars at the sides")
+    check(one("$$\na\n\n# b\n$$") == "$$\na\n# b\n$$", "a formula is not changed")
+    let first = String(repeating: "word ", count: 14) + "end"
+    check(one("\(first)\nmore") == "\(first) more" && one("short\nmore") == "short\nmore" && one("\(first)\n- item") == "\(first)\n- item", "long lines are one paragraph")
+    check(MarkdownBook.pdf("") == nil && MarkdownBook.pdf("---\na: b\n---\n") == nil, "an empty file")
+    check(MarkdownBook.text(of: Data([0xEF, 0xBB, 0xBF, 0x61])) == "a" && MarkdownBook.text(of: Data([0xFF, 0x00, 0x80])) == nil, "the letters of a file")
+    let sample = try String(contentsOf: URL(fileURLWithPath: "../tests/samples/answer.md"), encoding: .utf8)
+    let code = try String(contentsOf: URL(fileURLWithPath: "../tests/samples/code.md"), encoding: .utf8)
+    let long = (1...70).map { "Part \($0) of a long text." }.joined(separator: "\n\n")
+    let book = MarkdownBook.pdf("---\ntitle: Sample book\n---\n## First\n\n\(sample)\n\n### Code\n\n\(code)\n\n## Long\n\n\(long)").flatMap(PDFDocument.init(data:))
+    check((book?.pageCount ?? 0) >= 3, "a long file has more pages")
+    let root = book?.outlineRoot?.child(at: 0)
+    check(root?.label == "Sample book" && root?.child(at: 0)?.label == "First" && root?.child(at: root!.numberOfChildren - 1)?.label == "Long", "the headings are the contents list")
+    let words = (0..<(book?.pageCount ?? 0)).compactMap { book?.page(at: $0)?.string }.joined()
+    check((1...70).allSatisfy { words.contains("Part \($0) of a long text.") }, "the PDF has all its text")
+    for i in 0..<min(2, book?.pageCount ?? 0) {
+        guard let page = book?.page(at: i) else { continue }
+        save(canvas(596, 843) { context in
+            context.translateBy(x: 0, y: 843)
+            context.scaleBy(x: 1, y: -1)
+            page.draw(with: .mediaBox, to: context)
+        }, out.appendingPathComponent("type-book-\(i + 1).png"))
+    }
 
     // Pictures to look at
     for name in ["formulas", "answer", "code"] {

@@ -23,6 +23,7 @@ extension Notebook {
         if ProcessInfo.processInfo.arguments.contains("--sample-split") { sampleSplit() }
         if ProcessInfo.processInfo.arguments.contains("--sample-guide") { sampleGuide() }
         if ProcessInfo.processInfo.arguments.contains("--sample-paper") { samplePaper() }
+        if ProcessInfo.processInfo.arguments.contains("--sample-markdown") { sampleMarkdown() }
         guard ProcessInfo.processInfo.arguments.contains("--sample-ask") else { return }
         let strokes = [150.0, 400.0, 1000.0].map(sampleStroke)
         setInk(PKDrawing(strokes: strokes), of: pages[index].id)
@@ -102,7 +103,7 @@ extension Notebook {
         let source = FileManager.default.temporaryDirectory.appending(path: "Sample book.pdf")
         Task {
             try? await Task.sleep(for: .seconds(2))
-            guard makeSamplePDF(source), await importPDF(source) else { return }
+            guard makeSamplePDF(source), await importFile(source) else { return }
             var results = ["pages \(pages.count)", "tabs \(library.tabs.count)"]
             ask(.explain, area: CGRect(x: 100, y: 130, width: 824, height: 200))
             await waitForAnswer()
@@ -361,6 +362,55 @@ extension Notebook {
         }
     }
 
+    /// A Markdown file is a textbook after the import.
+    private func sampleMarkdown() {
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            let file = FileManager.default.temporaryDirectory.appending(path: "derivatives.md")
+            let long = (1...30).map { "Line \($0) of a long part about the tangent and the secant." }.joined(separator: "\n\n")
+            let text = """
+            ---
+            title: Notes on derivatives
+            tags: [calculus]
+            ---
+            # Derivatives
+
+            The **derivative** of $f$ is the limit of the slope of a [[Secant line|secant]], see [the book](https://example.com):
+
+            $$f'(x) = \\lim_{h \\to 0} \\frac{f(x+h) - f(x)}{h}$$
+
+            - It is a number at each point.
+            - [ ] Do the example with `sin(x)`.
+
+            > [!note] Remember
+            > The secant turns into the tangent.
+
+            ## In code
+
+            ```python
+            def slope(f, x, h=1e-6):
+                return (f(x + h) - f(x)) / h
+            ```
+
+            Rule | Formula
+            --- | ---
+            Product | $f'g + fg'$
+            Chain | $f'(g)\\,g'$
+
+            ## A long part
+
+            \(long)
+            """
+            guard write(Data(text.utf8), to: file), await importFile(file) else { return result("import failed", "markdown") }
+            let document = library.document
+            let book = await BookText.shared.book(document.id, file: pdfURL(document.id))
+            let chapters = book?.chapters.map { "\($0.title) \($0.level) \($0.page + 1)" }.joined(separator: "; ") ?? ""
+            let sheet = self.sheet(for: pages[0])
+            result("\(document.name), pdf \(document.isPDF), pages \(pages.count > 1), \(chapters), "
+                + "text \(sheet?.textLines.isEmpty == false)", "markdown")
+        }
+    }
+
     private func sampleGuide() {
         Task {
             try? await Task.sleep(for: .seconds(2))
@@ -369,7 +419,7 @@ extension Notebook {
             makeStudyGuide()
             await waitForAnswer()
             showPage(0)
-            result("\(library.document.name), \(pages.flatMap(\.notes).filter { $0.printed?.from == 0 }.count) sections", "guide")
+            result("\(notice ?? message ?? "no wiki"), \(library.document.name), \(pages.flatMap(\.notes).filter { $0.printed?.from == 0 }.count) sections", "guide")
         }
     }
 

@@ -48,6 +48,8 @@ final class Notebook: NSObject, ObservableObject {
     @Published var learner = Learner.load() { didSet { learner.save() } }
     /// What the app does now, for example "Reading page 3 of 12".
     @Published var progress: String?
+    /// Something good that the user must not confirm. It goes away after some seconds.
+    @Published var notice: String?
     /// The place of all pages and panels on the screen.
     var workspace = CGRect.zero
 
@@ -529,7 +531,7 @@ final class Notebook: NSObject, ObservableObject {
     }
 
     /// Returns false if the import failed. Then there is a message for the user.
-    func importPDF(_ url: URL) async -> Bool {
+    func importFile(_ url: URL) async -> Bool {
         guard !importing else { return false }
         cancelPicking()
         importing = true
@@ -537,9 +539,9 @@ final class Notebook: NSObject, ObservableObject {
         let id = UUID()
         let target = pdfURL(id)
         do {
-            let count = try await Task.detached { try PDFImport.copy(url, to: target) }.value
-            let name = url.deletingPathExtension().lastPathComponent
-            add(Document(id: id, name: name, isPDF: true, pages: (0..<count).map { Page(pdfPage: $0) }))
+            let file = try await Task.detached { try PDFImport.copy(url, to: target) }.value
+            let name = file.name ?? url.deletingPathExtension().lastPathComponent
+            add(Document(id: id, name: name, isPDF: true, pages: (0..<file.pages).map { Page(pdfPage: $0) }))
             return true
         } catch {
             message = "The import failed: \(error.localizedDescription)"
@@ -941,9 +943,9 @@ final class Notebook: NSObject, ObservableObject {
 
     // MARK: Files
 
-    func exportPDF() -> URL? {
+    func exportPDF(_ document: Document? = nil) -> URL? {
         saveNow()
-        let document = library.document
+        let document = document ?? library.document
         let url = FileManager.default.temporaryDirectory.appending(path: "\(document.fileName).pdf")
         // The pages of a notebook window follow the PDF page that they belong to.
         let pages = document.pages.flatMap { page in [page] + library.windows(onPage: page.id).flatMap(\.pages) }

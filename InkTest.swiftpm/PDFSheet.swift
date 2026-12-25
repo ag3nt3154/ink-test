@@ -181,24 +181,49 @@ enum PDFImport {
         let errorDescription: String?
     }
 
-    /// Copies a PDF into the app and returns its number of pages. A file in Google Drive is
-    /// downloaded first, so this can take some time and must not run on the main thread.
-    static func copy(_ url: URL, to target: URL) throws -> Int {
+    /// Copies a PDF into the app, or makes a PDF from a Markdown file. The name is the title in the
+    /// file, if it has one. A file in Google Drive is downloaded first, so this can take some time
+    /// and must not run on the main thread.
+    static func copy(_ url: URL, to target: URL) throws -> (pages: Int, name: String?) {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         var refused: NSError?
-        var result: Result<Void, Error> = .success(())
+        var result: Result<String?, Error> = .success(nil)
         NSFileCoordinator().coordinate(readingItemAt: url, error: &refused) { file in
-            result = Result { try FileManager.default.copyItem(at: file, to: target) }
+            result = Result {
+                if try isPDF(file) {
+                    try FileManager.default.copyItem(at: file, to: target)
+                    return nil
+                }
+                return try convert(file, to: target)
+            }
         }
         if let refused { throw refused }
-        try result.get()
+        let name = try result.get()
         do {
-            return try pageCount(target)
+            return (try pageCount(target), name)
         } catch {
             try? FileManager.default.removeItem(at: target)
             throw error
         }
+    }
+
+    private static func isPDF(_ file: URL) throws -> Bool {
+        if file.pathExtension.lowercased() == "pdf" { return true }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        return try handle.read(upToCount: 1024)?.range(of: Data("%PDF".utf8)) != nil
+    }
+
+    private static func convert(_ file: URL, to target: URL) throws -> String? {
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size < 5_000_000 else { throw Problem(errorDescription: "This text file is too large.") }
+        guard let text = MarkdownBook.text(of: try Data(contentsOf: file)) else {
+            throw Problem(errorDescription: "The app can read only PDF, Markdown and text files.")
+        }
+        guard let pdf = MarkdownBook.pdf(text) else { throw Problem(errorDescription: "This file has no text.") }
+        try pdf.write(to: target, options: .atomic)
+        return MarkdownBook.title(of: text)
     }
 
     static func pageCount(_ file: URL) throws -> Int {

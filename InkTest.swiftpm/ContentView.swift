@@ -166,6 +166,16 @@ struct ContentView: View {
             .background(.regularMaterial, in: Capsule())
             .overlay(Capsule().stroke(Look.line))
             .padding(.top, 10)
+        } else if let text = notebook.notice {
+            Label(text, systemImage: "checkmark.circle.fill")
+                .font(.subheadline)
+                .foregroundStyle(Look.advisor)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Look.line))
+                .padding(.top, 10)
+                .allowsHitTesting(false)
         } else if notebook.picking {
             Text("Draw a circle around the part that you want to ask about")
                 .font(.subheadline)
@@ -257,6 +267,9 @@ struct ContentView: View {
                 }
             }
             Section {
+                if notebook.library.document.cleanOf != nil {
+                    Button("Save in the wiki", systemImage: "books.vertical") { notebook.saveInWiki() }.disabled(notebook.asking)
+                }
                 Button("Export as PDF", systemImage: "square.and.arrow.up") { shared = notebook.exportPDF().map { SharedFile(url: $0) } }
                 Button("Export as text", systemImage: "doc.plaintext") { shared = notebook.exportMarkdown().map { SharedFile(url: $0) } }
             }

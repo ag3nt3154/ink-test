@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The open documents. It is visible only if there is more than one, to save space.
 struct TabStrip: View {
@@ -92,7 +93,7 @@ struct LibraryView: View {
                         notebook.addNotebook()
                         dismiss()
                     }
-                    Button("Import PDF", systemImage: "square.and.arrow.down") { importing = true }
+                    Button("Import a PDF or Markdown file", systemImage: "square.and.arrow.down") { importing = true }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
@@ -106,10 +107,10 @@ struct LibraryView: View {
             }
         }
         .tint(Look.ink)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: Self.fileTypes) { result in
             switch result {
             case .success(let url):
-                Task { if await notebook.importPDF(url) { dismiss() } }
+                Task { if await notebook.importFile(url) { dismiss() } }
             case .failure(let error):
                 notebook.message = error.localizedDescription
             }
@@ -131,6 +132,12 @@ struct LibraryView: View {
             Text(notebook.message ?? "")
         }
     }
+
+    /// Google Drive and other places in Files do not always know the type of a Markdown file.
+    private static let fileTypes: [UTType] = {
+        let markdown: [UTType] = ["md", "markdown"].compactMap { UTType(filenameExtension: $0) }
+        return [UTType.pdf, .text, .plainText] + markdown
+    }()
 
     // MARK: Covers
 

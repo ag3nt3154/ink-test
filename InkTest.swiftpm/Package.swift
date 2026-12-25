@@ -14,7 +14,7 @@ let package = Package(
             targets: ["AppModule"],
             bundleIdentifier: "com.example.inktest",
             displayVersion: "1.0",
-            bundleVersion: "11",
+            bundleVersion: "12",
             appIcon: .asset("AppIcon"),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [

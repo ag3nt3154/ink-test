@@ -217,7 +217,7 @@ extension Notebook {
                     try await read(page.id)
                     try Task.checkCancellation()
                 }
-                progress = "Writing the study guide"
+                progress = "Writing the clean notebook"
                 var question = PCClient.Question(mode: .summary)
                 question.style = learner.style.rawValue
                 question.learner = learner.about.isEmpty ? nil : learner.about
@@ -237,7 +237,8 @@ extension Notebook {
                 }
                 try await choose(&question, model: model, effort: effort)
 
-                let document = Document(name: "\(source.name) – Study guide")
+                var document = Document(name: "\(source.name) – clean")
+                document.cleanOf = source.cleanOf ?? source.id
                 add(document)
                 guide = document.id
                 @MainActor func end() -> (page: Page, row: Int)? {
@@ -267,10 +268,47 @@ extension Notebook {
                     shown = Date()
                     showLive(card.map { [$0] } ?? [], on: place.page.id, follow: true)
                 }
+                // A stream of a stopped task ends with no error, but its text is not complete.
+                try Task.checkCancellation()
+                await sendToWiki(document.id)
             } catch is CancellationError {
             } catch {
                 if !Task.isCancelled { message = error.localizedDescription }
             }
+        }
+    }
+
+    /// Again, for example after the PC was off or the user added something.
+    func saveInWiki() {
+        guard ready() else { return }
+        asking = true
+        let id = library.current
+        askTask = Task {
+            await sendToWiki(id)
+            progress = nil
+            asking = false
+            askTask = nil
+        }
+    }
+
+    /// The text and the PDF of a clean notebook go to the wiki on the PC. It never throws, because the
+    /// notebook on the iPad is complete also without the wiki.
+    private func sendToWiki(_ id: UUID) async {
+        progress = "Saving in the wiki"
+        guard let document = library[document: id], let file = exportPDF(document), let pdf = try? Data(contentsOf: file) else { return }
+        let source = document.cleanOf ?? id
+        do {
+            let name = library[document: source]?.name ?? document.name
+            let entry = try await connection.client.saveInWiki(source, name: name, text: markdown(of: document), pdf: pdf)
+            let place = entry.replacingOccurrences(of: "wiki/knowledge/", with: "").replacingOccurrences(of: ".md", with: "")
+            let text = "Saved in the wiki: \(place)"
+            notice = text
+            Task {
+                try? await Task.sleep(for: .seconds(7))
+                if notice == text { notice = nil }
+            }
+        } catch {
+            if !Task.isCancelled { message = "The clean notebook is ready, but it is not in the wiki. \(error.localizedDescription)" }
         }
     }
 
@@ -420,7 +458,21 @@ extension Notebook {
     func exportMarkdown() -> URL? {
         saveNow()
         let document = library.document
-        var text = "# \(document.name)\n"
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(document.fileName).md")
+        return write(Data("# \(document.name)\n\(markdown(of: document))".utf8), to: url) ? url : nil
+    }
+
+    private func markdown(of document: Document) -> String {
+        // The sections of a clean notebook are its answers, and its pages say nothing.
+        if document.cleanOf != nil {
+            return document.pages.flatMap { page -> [String] in
+                let sections = page.notes.filter { ($0.printed?.from ?? 0) == 0 }.map { note in
+                    [note.title.map { "## \($0)" }, note.text].compactMap { $0 }.joined(separator: "\n\n")
+                }
+                return (sections + [page.transcript ?? ""]).filter { !$0.isEmpty }
+            }.joined(separator: "\n\n")
+        }
+        var text = ""
         for (i, page) in document.pages.enumerated() {
             let parts = ([page] + library.windows(onPage: page.id).flatMap(\.pages)).flatMap { page -> [String] in
                 let answers = page.notes.filter { ($0.printed?.from ?? 0) == 0 }.map { note in
@@ -430,7 +482,6 @@ extension Notebook {
             }
             if !parts.isEmpty { text += "\n## Page \(i + 1)\n\n" + parts.joined(separator: "\n\n") + "\n" }
         }
-        let url = FileManager.default.temporaryDirectory.appending(path: "\(document.fileName).md")
-        return write(Data(text.utf8), to: url) ? url : nil
+        return text
     }
 }

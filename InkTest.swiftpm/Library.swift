@@ -126,6 +126,8 @@ struct Document: Codable, Identifiable, Equatable {
     var chat: [ChatTurn]?
     /// When the user looked at it last.
     var opened: Date?
+    /// The document that this clean notebook was made from. In the wiki both are the same entry.
+    var cleanOf: UUID?
 
     /// The backup of a document has only its pages and their order. Each page has its own backup.
     var outline: Document {

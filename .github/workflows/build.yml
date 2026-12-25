@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           swiftc Library.swift PageGeometry.swift PrintFlow.swift AIOptions.swift BackupQueue.swift MathText.swift Search.swift Learner.swift \
-            MathFont.swift MathParser.swift MathLayout.swift Markdown.swift Sketch.swift Typeset.swift \
+            MathFont.swift MathParser.swift MathLayout.swift Markdown.swift Sketch.swift Typeset.swift MarkdownBook.swift \
             ../tests/main.swift ../tests/typesetting.swift -o "$RUNNER_TEMP/logic-tests"
           "$RUNNER_TEMP/logic-tests" Resources "$RUNNER_TEMP/out"
 
@@ -69,7 +69,8 @@ jobs:
         run: |
           OUT="$RUNNER_TEMP/out"
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -maxdepth 2 -name '*.app' | head -1)
-          python3 -u ../server/ink_server.py --demo --host 127.0.0.1 --code ci-code --backup "$RUNNER_TEMP/backup" > "$OUT/server.log" 2>&1 &
+          mkdir -p "$RUNNER_TEMP/vault/wiki/knowledge"
+          python3 -u ../server/ink_server.py --demo --host 127.0.0.1 --code ci-code --backup "$RUNNER_TEMP/backup" --wiki "$RUNNER_TEMP/vault" > "$OUT/server.log" 2>&1 &
           xcrun simctl bootstatus "$UDID"
           xcrun simctl install "$UDID" "$APP"
           # The page list of version 0.7 must become the first notebook.
@@ -269,7 +270,7 @@ jobs:
           grep -q "marks 2, mistake, notes 0, read true" "$DATA/marks-test.txt"
           grep -q "turns 1+1, facts 1, page links \[2\]" "$DATA/panel-test.txt"
 
-      - name: Test two documents, the study guide and the paper
+      - name: Test two documents, the clean notebook, the wiki, a Markdown file and the paper
         if: ${{ !cancelled() }}
         run: |
           OUT="$RUNNER_TEMP/out"
@@ -292,8 +293,16 @@ jobs:
           sleep 2; shot 27-library
           start --settings; sleep 4; shot 28-settings
           start --welcome; sleep 4; shot 29-welcome
-          for name in guide paper split; do cat "$DATA/$name-test.txt"; echo; done
-          grep -qE "Study guide, [0-9]+ sections" "$DATA/guide-test.txt"
+          start --sample-markdown
+          wait_for markdown; sleep 2; shot 31-markdown
+          for name in guide paper split markdown; do cat "$DATA/$name-test.txt"; echo; done
+          grep -qE "Saved in the wiki: calculus/secant-and-derivative, .* – clean, [1-9][0-9]* sections" "$DATA/guide-test.txt"
+          cp -r "$RUNNER_TEMP/vault" "$OUT/vault"
+          ENTRY="$RUNNER_TEMP/vault/wiki/knowledge/calculus/secant-and-derivative.md"
+          head -20 "$ENTRY"
+          grep -q "^## " "$ENTRY"
+          test "$(head -c 4 "$RUNNER_TEMP/vault/data/sources/calculus/secant-and-derivative.pdf")" = "%PDF"
+          grep -q "Notes on derivatives, pdf true, pages true, Derivatives 0 1; In code 1 1; A long part 1 [12], text true" "$DATA/markdown-test.txt"
           grep -q "pictures 1 0 1, grid" "$DATA/paper-test.txt"
           grep -q "companion true, strokes 18, notes 2, side 1, found true" "$DATA/split-test.txt"
 

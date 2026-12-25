@@ -16,7 +16,8 @@ It is not for the App Store. Design: `wiki/design/ai-notebook.md`. Next work: `w
 ## Commands
 
 - Start the server: `python server/ink_server.py` (`--demo` for sample answers,
-  `--backup <folder>` once to set the backup folder)
+  `--backup <folder>` once to set the backup folder, `--wiki <vault>` once to set the vault for
+  clean notebooks)
 - Test the server: `cd server && conda run -n vibecode python -m pytest -q -n 6`
 - Start a build: `gh workflow run build.yml`
 - Read errors: `gh run view <id> --log-failed`

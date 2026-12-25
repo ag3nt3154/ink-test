@@ -13,6 +13,8 @@ struct Typeset {
         var gap: CGFloat = 0
         /// Claude still writes the text.
         var live = false
+        /// A text from a file. Green is only for the advisor.
+        var isBook = false
     }
 
     struct Strip {
@@ -30,6 +32,7 @@ struct Typeset {
         static let text = SketchColor.color(0x22262E)
         /// Only the advisor writes in green.
         static let advisor = SketchColor.color(0x0B6E5F)
+        static let book = SketchColor.color(0x1F3A6E)
         static let quiet = SketchColor.color(0x6B7280)
         static let panel = SketchColor.color(0xF3F5F4)
         static let line = SketchColor.color(0xD5DAD8)
@@ -111,6 +114,12 @@ struct Typeset {
             paragraph(Markdown.inlines(title), color: Ink.advisor, bold: true, holdsNext: true)
         }
         for block in Markdown.blocks(of: text, complete: !look.live) { add(block) }
+    }
+
+    /// A heading of a file.
+    init(heading: String, look: Look) {
+        self.look = look
+        paragraph(Markdown.inlines(heading), color: Ink.book, bold: true, holdsNext: true)
     }
 
     /// A text of the user, for example in the conversation.
@@ -299,7 +308,7 @@ struct Typeset {
             let (rows, base) = Self.rows(ascent: line.ascent, descent: line.descent, row: look.row)
             var mark: CTLine?
             if i == 0, let sign {
-                let look = TextLook.attributes(size: size, color: Ink.advisor)
+                let look = TextLook.attributes(size: size, color: self.look.isBook ? Ink.book : Ink.advisor)
                 mark = CTLineCreateWithAttributedString(NSAttributedString(string: sign.text, attributes: look))
             }
             let x = sign?.x ?? 0
@@ -452,6 +461,7 @@ struct Typeset {
             }
         }
         let full = min(look.width, widths.reduce(0, +) + space * CGFloat(columns))
+        let accent = look.isBook ? Ink.book : Ink.advisor
         for (r, row) in rows.enumerated() {
             let cells = row.enumerated().map { lines($1, widths[$0], r == 0) }
             var height = 0
@@ -467,7 +477,7 @@ struct Typeset {
             }
             let rowHeight = CGFloat(max(1, height)) * look.row
             strips.append(Strip(rows: max(1, height), gap: r == 0 ? gap : 0, width: full, holdsNext: r == 0) { context, p in
-                context.setFillColor(r == 0 ? Ink.advisor : Ink.line)
+                context.setFillColor(r == 0 ? accent : Ink.line)
                 context.fill(CGRect(x: p.x, y: p.y + rowHeight - (r == 0 ? 1.2 : 0.8), width: full, height: r == 0 ? 1.2 : 0.8))
                 var x = p.x + space / 2
                 for (c, cell) in placed.enumerated() {

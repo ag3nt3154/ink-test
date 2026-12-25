@@ -163,6 +163,24 @@ struct PCClient {
         return result
     }
 
+    // MARK: Wiki
+
+    private struct WikiUpload: Encodable {
+        let id: UUID
+        let name: String
+        let text: String
+        let pdf: Data
+    }
+
+    private struct WikiPlace: Decodable { let entry: String }
+
+    /// The PC files a clean notebook in the wiki and gives the place of the entry. Claude selects the
+    /// subject, so this needs some seconds.
+    func saveInWiki(_ id: UUID, name: String, text: String, pdf: Data) async throws -> String {
+        let body = try JSONEncoder().encode(WikiUpload(id: id, name: name, text: text, pdf: pdf))
+        return try decode(WikiPlace.self, try await send("wiki", body: body, timeout: 180)).entry
+    }
+
     // MARK: Backup
 
     struct PageCopy: Decodable {

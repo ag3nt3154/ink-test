@@ -72,3 +72,8 @@ undo each of them. The design is in [the advisor](../design/advisor.md).
 | A red margin line 24 mm from the left on full notebook pages, and answers start at its right | The user asked for it. The place is on a line of the squares |
 | No margin on blank paper, small windows and PDF pages | They need their width, and a PDF has its own margin |
 | Old ink and old answers do not move for the margin | Writing must stay where the user put it |
+| Summarize makes a clean notebook, and the PC files it in the user's wiki as PDF and entry | The user asked for it. See [the design](../design/clean-notebook-and-markdown.md) |
+| The PC writes to Google Drive, not the iPad | Claude is on the PC in any case, and the iPad needs a sign-in or a tap in the file picker each time |
+| The server writes the wiki files, and Claude only suggests the place | Page text is untrusted, so Claude has no tools |
+| A second summary replaces only its own marked part of the entry | The user can add text in the wiki and does not lose it |
+| A Markdown file becomes a PDF at the import | All functions of a textbook then work with no second kind of document |

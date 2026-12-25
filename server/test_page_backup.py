@@ -208,9 +208,9 @@ def test_server_with_no_backup_folder_says_so():
 
 def test_the_backup_folder_is_remembered(tmp_path):
     setting = tmp_path / "settings" / "backup.txt"
-    assert srv.backup_folder(None, setting) is None
-    assert srv.backup_folder("D:/x", setting) == srv.Path("D:/x")
-    assert srv.backup_folder(None, setting) == srv.Path("D:/x")
+    assert srv.saved_folder(None, setting) is None
+    assert srv.saved_folder("D:/x", setting) == srv.Path("D:/x")
+    assert srv.saved_folder(None, setting) == srv.Path("D:/x")
 
 
 # Documents: notebooks and imported PDFs

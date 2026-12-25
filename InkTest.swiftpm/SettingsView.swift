@@ -29,7 +29,7 @@ struct SettingsView: View {
                     Text("Advisor")
                 } footer: {
                     Text("Watch: after a pause, the advisor looks at your new ink. It shows a small green sign beside the line only if "
-                        + "something is wrong or important. Reading makes your handwriting ready for the search, for the study guide and "
+                        + "something is wrong or important. Reading makes your handwriting ready for the search, for Summarize and "
                         + "as context. Both use your Claude plan.")
                 }
 
@@ -108,7 +108,7 @@ struct WelcomeView: View {
                 }
                 row("lasso.and.sparkles", "Circle and ask", "Draw a circle around your work or a paragraph. Send it to the AI, or let it explain. The answer appears below it, on the lines.")
                 row("sparkles", "Send the page", "Tap the stars. The advisor sees what you need: an answer, a check of your work, or a hint. You can also write what you want.")
-                row("list.bullet.clipboard", "Summarize", "Make a clean study guide from all your notes in this document. Your notes stay as they are.")
+                row("list.bullet.clipboard", "Summarize", "Make a clean notebook from all your notes in this document. It goes into the wiki on your PC too. Your own notes stay as they are.")
                 row("bubble.left.and.text.bubble.right", "Discuss", "Open the conversation at the side, and talk about the page in front of you.")
 
                 VStack(alignment: .leading, spacing: 12) {

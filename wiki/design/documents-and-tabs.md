@@ -7,6 +7,7 @@ updated: 2026-12-25
 # Documents, tabs and PDF import design
 
 > Version 1.0 changes parts of this page. Read [the advisor](advisor.md) first.
+> Markdown files are also textbooks: [the design](clean-notebook-and-markdown.md).
 
 Agreed on 2026-12-23. The purpose of the notebook is to help the user learn: read a textbook
 and write notes about it. See also [AI notebook design](ai-notebook.md).

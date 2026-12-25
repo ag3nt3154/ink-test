@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 AI_TIMEOUT = 600  # A study guide of a full notebook can take some minutes.
 WARM_SECONDS = 600
-BACKGROUND = {"watch": ("sonnet", "low"), "transcribe": ("haiku", "low")}
+BACKGROUND = {"watch": ("sonnet", "low"), "transcribe": ("haiku", "low"), "catalog": ("sonnet", "low")}
 
 SYSTEM_PROMPT = r"""You are the advisor who sits beside a person while they study and work by hand in a \
 notebook on an iPad. Think of a kind, very experienced PhD advisor or senior engineer: you see the page, \
@@ -106,9 +106,10 @@ The box is in pixel coordinates of the first picture, close around the ink that 
             "Markdown, with no <note> tags. The first picture is the page that they look at now. Refer to it "
             "naturally. Keep the answer as short as the question permits.",
     "summary": """\
-Write a study guide from the raw notes of the person, which are in the tags below. It is a new, clean notebook and \
-not a copy: find the structure of the subject, put things in a logical order, join what belongs together, and \
-correct mistakes (say so when you do). Keep their examples and their own good ideas.
+Rewrite the raw notes of the person, which are in the tags below, as a clean and refactored notebook. It is not a \
+copy and not a short summary: find the structure of the subject, put things in a logical order, join what belongs \
+together, remove what is there two times, and correct mistakes (say so when you do). Do not lose a fact, an example or \
+an idea of the person. Add only what is necessary to understand their notes.
 Write each section as <note title="section title"> ... </note> with no box. Start with a section "The big picture" \
 of 3 to 5 sentences. Then give the subjects with the key results as $$...$$, why they are true, and one worked \
 example each. Add sketches where they help. End with a section "Open points" with things that the notes leave \
@@ -119,6 +120,14 @@ without answers. If a word was not readable, mark it with (?).""",
                   "a green bar. Do not correct, explain or add anything. Write (?) for a word that you cannot read. If "
                   "there is no handwriting, write only <none/>. Use no <note> tags.",
 }
+MODES["catalog"] = """\
+The notebook below goes into the personal wiki of the person. The contents are the entries that the wiki has: the path \
+(topic/name.md), the title and a description. Suggest where the notebook goes. Write only one JSON object:
+{"topic": "a topic folder of the wiki that fits, or a short new name with small letters and hyphens if none fits",
+"title": "the subject in 2 to 8 words, not the word notebook",
+"description": "one line that tells what the entry has, at most 180 letters",
+"tags": ["4 to 8 specific words for a search"],
+"related": ["at most 5 paths from the contents that are really about a near subject"]}"""
 NOTE_MODES = ("ask", "explain")
 
 STYLES = {
@@ -486,6 +495,9 @@ def demo_ai(question, model, effort):
             + note("Another way", "Is there a symmetry that you can use? Think of $f(-x) = -f(x)$.", 0.24, "mark", ' kind="idea"')
     elif question.mode == "chat":
         answer = f"{DEMO_MATH}\n\n{DEMO_SKETCH}\n\nSee [p. 2].\n<remember>Learns best with a picture of the limit.</remember>"
+    elif question.mode == "catalog":
+        answer = json.dumps({"topic": "calculus", "title": "Secant and derivative", "description": "From the secant to the derivative: an example.",
+                             "tags": ["secant", "derivative", "limit"], "related": []})
     elif question.mode == "transcribe":
         answer = r"Handwritten page about the derivative of $x^2$ and the secant."
     elif question.mode == "summary":
