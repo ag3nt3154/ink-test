@@ -223,6 +223,8 @@ struct ContentView: View {
                     .tint(Look.advisor)
                 Button("Send the page to AI", systemImage: "sparkles") { notebook.ask(.ask) }
                     .tint(Look.advisor)
+                Button("Summarize", systemImage: "list.bullet.clipboard") { notebook.makeStudyGuide() }
+                    .tint(Look.advisor)
             }
             Button("Conversation", systemImage: notebook.panelOpen ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right") {
                 notebook.panelOpen.toggle()
@@ -255,8 +257,6 @@ struct ContentView: View {
                 }
             }
             Section {
-                Button("Make a study guide", systemImage: "book.pages") { notebook.makeStudyGuide() }
-                    .disabled(notebook.asking)
                 Button("Export as PDF", systemImage: "square.and.arrow.up") { shared = notebook.exportPDF().map { SharedFile(url: $0) } }
                 Button("Export as text", systemImage: "doc.plaintext") { shared = notebook.exportMarkdown().map { SharedFile(url: $0) } }
             }

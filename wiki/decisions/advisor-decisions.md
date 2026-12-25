@@ -66,7 +66,8 @@ undo each of them. The design is in [the advisor](../design/advisor.md).
 | --- | --- |
 | Only two AI options: **Send to AI** and **Explain** | The user found that Ask, Hint, Explain, Check, Discuss, Continue and Quiz were too many |
 | Claude finds out what the user wants, in a fixed order: a written request, an answer to its question, a mistake, unfinished work, correct work, a note | The user can write "hint?" or "quiz me", or nothing. Real tests with seven sample pages gave the correct kind of help each time |
-| The stars are a plain button that sends the page. The study guide is in the More menu | A menu behind a button adds options again. The study guide works on the full document and is not a question |
+| The stars are a plain button that sends the page | A menu behind a button adds options again |
+| The study guide has its own button, Summarize, beside the circle and the stars | The user asked for it. It works on the full document and is not a question |
 | The conversation stays in its panel, on an answer and on a mark, but not in the circle menu | It is a follow-up and not a way to ask |
 | A red margin line 24 mm from the left on full notebook pages, and answers start at its right | The user asked for it. The place is on a line of the squares |
 | No margin on blank paper, small windows and PDF pages | They need their width, and a PDF has its own margin |
