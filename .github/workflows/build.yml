@@ -94,6 +94,7 @@ jobs:
           APP=$(find "$RUNNER_TEMP/sim/Build/Products" -maxdepth 2 -name '*.app' | head -1)
           mkdir -p "$RUNNER_TEMP/vault/wiki/knowledge"
           python3 -u ../server/ink_server.py --demo --host 127.0.0.1 --code ci-code --backup "$RUNNER_TEMP/backup" --wiki "$RUNNER_TEMP/vault" > "$OUT/server.log" 2>&1 &
+          for i in $(seq 40); do curl -s -o /dev/null -m 2 http://127.0.0.1:8765/ && break; sleep 1; done
           xcrun simctl bootstatus "$UDID"
           xcrun simctl install "$UDID" "$APP"
           # The page list of version 0.7 must become the first notebook.
