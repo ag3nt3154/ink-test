@@ -1,7 +1,7 @@
 ---
 title: Use the notebook outside the home network
 description: Tailscale between the iPad and the PC and the automatic start of the ink server
-tags: [ipad, server, network, tailscale, autostart, firewall, app-transport-security, task-scheduler, conhost]
+tags: [ipad, server, network, tailscale, autostart, firewall, app-transport-security]
 updated: 2026-12-25
 ---
 
@@ -23,13 +23,7 @@ and does not sleep.
 2. **The ink server starts at the sign-in to Windows: built on 2026-12-25.** `server/autostart.ps1` creates
    the task "Ink server" for the user, without administrator rights. After a restart of the PC, the
    server starts only when the user signs in.
-   - A second trigger tries again each 5 minutes. The server refuses to start two times on one port. On
-     Windows, `allow_reuse_address` must be off for this, because it permits two servers on one port.
-   - `conhost --headless` hides the window. `pythonw.exe` is not used: the firewall rules are for
-     `python.exe`, and Claude Code can open a window of its own.
-   - The end of the task leaves Python running, so use `autostart.ps1 -Restart` and `-Remove`.
-   - `--log` writes the messages to `~/.ink-server/server.log`. This file has the pairing code.
-   - The task does not keep the PC awake.
+   - Commands, checks and reasons: [the ink server starts by itself](../notes/ink-server-autostart.md).
 3. **Test on a phone hotspot:** Ask, Explain and the backup.
 
 See [the notebook design](../design/ai-notebook.md).
