@@ -181,9 +181,9 @@ extension Notebook {
         saveLibrary()
     }
 
-    // MARK: Study guide
+    // MARK: Clean copy
 
-    /// Makes a new notebook from all notes in the open document.
+    /// Makes a tidy copy of all notes in the open document. It adds nothing to them.
     func makeStudyGuide() {
         guard ready() else { return }
         saveNow()
@@ -212,29 +212,38 @@ extension Notebook {
                 saveLibrary()
             }
             do {
-                for (i, page) in written.enumerated() where page.transcript == nil || library[page: page.id]?.needsReading == true {
+                var pages: [PCClient.Text] = []
+                var room = 300_000
+                var pictureRoom = PCClient.maxPictureBytes
+                for (i, page) in written.enumerated() {
                     progress = "Reading page \(i + 1) of \(written.count)"
-                    try await read(page.id)
+                    var image: Data?
+                    if i < PCClient.maxPagePictures {
+                        let edge = Double(max(page.size.width, page.size.height))
+                        let scale = min(PictureScale.best(for: page.size), PCClient.maxPictureEdge / edge)
+                        let picture = PageRenderer.png(readable(page), area: page.rect, scale: scale)
+                        if picture.count <= pictureRoom { image = picture }
+                    }
+                    if let image {
+                        pictureRoom -= image.count
+                        await Task.yield()
+                    } else if page.transcript == nil || library[page: page.id]?.needsReading == true {
+                        try await read(page.id)
+                    }
                     try Task.checkCancellation()
+                    let words = library[page: page.id]?.namedWords(handwriting: image == nil) ?? ""
+                    let text = String(words.prefix(room))
+                    room -= text.count
+                    guard image != nil || !text.isEmpty else { continue }
+                    let place = library.document(ofPage: page.id)?.window?.page ?? page.id
+                    let number = (source.pages.firstIndex { $0.id == place } ?? 0) + 1
+                    pages.append(.init(name: source.name, number: number, text: text, kind: .notebook, image: image))
                 }
                 progress = "Writing the clean notebook"
                 var question = PCClient.Question(mode: .summary)
-                question.style = learner.style.rawValue
-                question.learner = learner.about.isEmpty ? nil : learner.about
-                question.facts = learner.facts.isEmpty ? nil : learner.facts
+                // What Claude knows about the learner stays out, because the copy must add nothing.
                 question.document = "the \(source.isPDF ? "textbook" : "notebook") \"\(source.name)\""
-                var room = 300_000
-                question.pages = written.compactMap { page -> PCClient.Text? in
-                    let text = String((library[page: page.id]?.words ?? "").prefix(room))
-                    room -= text.count
-                    let owner = library.document(ofPage: page.id)
-                    let place = owner?.window?.page ?? page.id
-                    let number = (source.pages.firstIndex { $0.id == place } ?? 0) + 1
-                    return text.isEmpty ? nil : PCClient.Text(name: source.name, number: number, text: text, kind: .notebook)
-                }
-                if source.isPDF, let book = await BookText.shared.book(source.id, file: pdfURL(source.id)) {
-                    question.contents = book.contents.isEmpty ? nil : book.contents
-                }
+                question.pages = pages
                 try await choose(&question, model: model, effort: effort)
 
                 var document = Document(name: "\(source.name) – clean")

@@ -320,6 +320,7 @@ jobs:
           wait_for markdown; sleep 2; shot 31-markdown
           for name in guide paper split markdown; do cat "$DATA/$name-test.txt"; echo; done
           grep -qE "Saved in the wiki: calculus/secant-and-derivative, .* – clean, [1-9][0-9]* sections" "$DATA/guide-test.txt"
+          grep "summary: no picture.* page pictures" "$OUT/server.log"
           cp -r "$RUNNER_TEMP/vault" "$OUT/vault"
           ENTRY="$RUNNER_TEMP/vault/wiki/knowledge/calculus/secant-and-derivative.md"
           head -20 "$ENTRY"

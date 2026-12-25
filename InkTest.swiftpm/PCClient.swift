@@ -52,7 +52,15 @@ struct PCClient {
         let number: Int
         let text: String
         let kind: Kind
+        /// Only for a clean copy: Claude sees the order of the ink and the answers.
+        var image: Data?
     }
+
+    /// The limits for the pictures of one clean copy. Other pages go as text.
+    static let maxPagePictures = 30
+    static let maxPictureBytes = 20_000_000
+    /// With many pictures, Claude accepts none with a longer edge.
+    static let maxPictureEdge = 1990.0
 
     struct Message: Encodable {
         let role: String
@@ -61,7 +69,7 @@ struct PCClient {
 
     struct Question: Encodable {
         let mode: Mode
-        /// Only a study guide has no picture.
+        /// Only a clean copy has no picture here.
         var image: Data?
         /// The full page, and the place of `image` on it.
         var page: Data?
@@ -104,8 +112,8 @@ struct PCClient {
         return options
     }
 
-    /// The server sends the answer in lines since this version.
-    private static let version = 2
+    /// The server accepts pictures of pages for a clean copy since this version.
+    private static let version = 3
 
     /// Gives the answer piece by piece. The server stops Claude if the task is cancelled.
     func ask(_ question: Question) -> AsyncThrowingStream<Event, Error> {

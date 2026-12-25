@@ -14,7 +14,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-AI_TIMEOUT = 600  # A study guide of a full notebook can take some minutes.
+AI_TIMEOUT = 600  # A clean copy of a full notebook can take some minutes.
 WARM_SECONDS = 600
 BACKGROUND = {"watch": ("sonnet", "low"), "transcribe": ("haiku", "low"), "catalog": ("sonnet", "low")}
 
@@ -106,15 +106,35 @@ The box is in pixel coordinates of the first picture, close around the ink that 
             "Markdown, with no <note> tags. The first picture is the page that they look at now. Refer to it "
             "naturally. Keep the answer as short as the question permits.",
     "summary": """\
-Rewrite the raw notes of the person, which are in the tags below, as a clean and refactored notebook. It is not a \
-copy and not a short summary: find the structure of the subject, put things in a logical order, join what belongs \
-together, remove what is there two times, and correct mistakes (say so when you do). Do not lose a fact, an example or \
-an idea of the person. Add only what is necessary to understand their notes.
-Write each section as <note title="section title"> ... </note> with no box. Start with a section "The big picture" \
-of 3 to 5 sentences. Then give the subjects with the key results as $$...$$, why they are true, and one worked \
-example each. Add sketches where they help. End with a section "Open points" with things that the notes leave \
-unclear or that the person had difficulty with, and with a section "Can you explain it?" with 3 to 6 questions \
-without answers. If a word was not readable, mark it with (?).""",
+Make a clean copy of these notes. It is the same notebook in a tidy form: not a study guide, not an explanation and \
+not a short summary. The person must find their own notes again, in their own words and in the same order.
+
+Make only the smallest changes that make the notes readable and clear:
+- Type the handwriting. Correct spelling and obvious slips of the pen, write out unclear abbreviations only if it is \
+necessary, and give the text simple structure (paragraphs, lists, formulas on their own line).
+- Join things only if they are there two times. Leave out crossed out text and scribbles.
+- Add nothing: no introduction, overview, explanation, reason, example, step, connection, sketch, question or closing \
+part that is not in the notes. If the notes are short, the copy is short too. If something is incomplete, it stays \
+incomplete.
+
+The notes contain conversations between the person and you. Copy the result of a conversation and not its history:
+- A question, wrong attempts, your corrections or hints, and then the correct answer become only the question and the \
+correct answer. Leave out each wrong attempt, hint, correction, praise and remark about the work, and do not say that \
+there was a mistake. This is also so if you asked the question.
+- If the person did not get to the correct answer, but one of your answers in the notes gives it, use that answer.
+- If the notes have no correct answer, copy only the question and write "(open)" after it. Do not answer it yourself.
+- If the person asked you something and you explained it, keep the question and the explanation, with only the parts \
+that answer it. Keep a sketch of yours in this explanation as it is.
+- A request to you, such as "explain", "check this" or "hint?", is not a part of the notes.
+Write a question and its answer like this: **Q:** the question, and in the next paragraph **A:** the answer.
+
+If a statement of the person outside a conversation is wrong, copy it and write (?) after it. Also write (?) after a \
+word that you cannot read. A drawing of the person becomes a simple sketch with the same parts and labels, and no more. \
+Printed text of a textbook is not a part of the notes: copy only what the person wrote about it.
+
+Write each section as <note title="section title"> ... </note> with no box. Use the headings of the person as titles \
+and leave them out of the text. Without headings, make one section for each subject, with a title of 2 to 5 words. \
+Write no <remember> tag.""",
     "transcribe": "Type the handwriting of the first picture as Markdown with LaTeX for math, in reading order. Describe "
                   "each drawing in one short line in square brackets. Leave out printed text of a textbook and notes with "
                   "a green bar. Do not correct, explain or add anything. Write (?) for a word that you cannot read. If "
@@ -145,7 +165,7 @@ class AIError(Exception):
 @dataclass
 class Question:
     mode: str = "ask"
-    png: bytes | None = None  # Only a study guide has no picture.
+    png: bytes | None = None  # Only a clean copy has no picture here.
     width: int = 0
     height: int = 0
     page: bytes | None = None  # The full page, if png is only an area of it.
@@ -160,7 +180,7 @@ class Question:
     facts: list = field(default_factory=list)  # What the advisor remembered.
     document: str | None = None  # Such as: textbook "Calculus", page 12 of 300
     contents: str | None = None
-    pages: list = field(default_factory=list)  # {"name", "number", "text", "kind"}
+    pages: list = field(default_factory=list)  # {"name", "number", "text", "kind"}, and "image" for a clean copy
     history: list = field(default_factory=list)  # {"role", "text"}
 
 
@@ -192,6 +212,11 @@ def message_content(q):
     if q.contents:
         text.append(quoted("contents", q.contents))
     for page in q.pages:
+        if page.get("image"):
+            content += [{"type": "text", "text": f"The next picture is page {page['number']} of the notes, from the top to the bottom:"},
+                        image(page["image"])]
+        if not page["text"]:
+            continue
         tag = "textbook_page" if page["kind"] == "textbook" else "notebook_page"
         text.append(quoted(tag, page["text"], document=page.get("name"), page=page["number"]))
     if q.png:
@@ -501,7 +526,7 @@ def demo_ai(question, model, effort):
     elif question.mode == "transcribe":
         answer = r"Handwritten page about the derivative of $x^2$ and the secant."
     elif question.mode == "summary":
-        answer = note("The big picture", DEMO_MATH, 0) + note("The secant", DEMO_SKETCH, 0) + note("In code", DEMO_CODE, 0)
+        answer = note("Slope of a secant", DEMO_MATH, 0) + note("The secant", DEMO_SKETCH, 0) + note("In code", DEMO_CODE, 0)
     else:
         answer = note("The slope of a secant", DEMO_MATH, 0.1) + note("A picture", DEMO_SKETCH, 0.3)
     pause = float(os.environ.get("INK_DEMO_PAUSE", "0.02"))

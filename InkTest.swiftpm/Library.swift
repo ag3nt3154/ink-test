@@ -97,6 +97,16 @@ struct Page: Codable, Identifiable, Equatable {
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
+    /// The text for a clean copy. Claude must know who wrote what, because it leaves out the corrections.
+    func namedWords(handwriting: Bool) -> String {
+        var parts: [String] = []
+        if handwriting, let transcript, !transcript.isEmpty { parts.append("Handwriting of the person:\n" + transcript) }
+        for note in notes where (note.printed?.from ?? 0) == 0 {
+            parts.append("Your printed answer:\n" + note.fullText)
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
     var size: CGSize { small == true ? PageGeometry.smallSize : PageGeometry.size }
     var rect: CGRect { CGRect(origin: .zero, size: size) }
 }

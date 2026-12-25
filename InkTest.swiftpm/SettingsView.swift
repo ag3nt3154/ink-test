@@ -108,7 +108,7 @@ struct WelcomeView: View {
                 }
                 row("lasso.and.sparkles", "Circle and ask", "Draw a circle around your work or a paragraph. Send it to the AI, or let it explain. The answer appears below it, on the lines.")
                 row("sparkles", "Send the page", "Tap the stars. The advisor sees what you need: an answer, a check of your work, or a hint. You can also write what you want.")
-                row("list.bullet.clipboard", "Summarize", "Make a clean notebook from all your notes in this document. It goes into the wiki on your PC too. Your own notes stay as they are.")
+                row("list.bullet.clipboard", "Summarize", "Make a clean copy of all your notes in this document. It keeps your content and the correct answers, and adds nothing. It goes into the wiki on your PC too. Your own notes stay as they are.")
                 row("bubble.left.and.text.bubble.right", "Discuss", "Open the conversation at the side, and talk about the page in front of you.")
 
                 VStack(alignment: .leading, spacing: 12) {

@@ -86,6 +86,7 @@ def test_ask_sends_the_places_of_new_ink(server, new_ink):
     {"mode": "delete"}, {"mode": ["ask"]}, {"page": "***"}, {"page": 5}, {"page": picture(b"GIF89a")["image"]},
     {"area": [1, 2]}, {"area": ["a", 1, 2, 3]}, {"area": "1234"}, {"newInk": [1, 2]}, {"newInk": [[1, 2, 3, "x"]]},
     {"style": "rude"}, {"prompt": 5}, {"facts": "x"}, {"facts": [5]}, {"pages": [5]}, {"pages": [{"text": "no number"}]},
+    {"pages": [{"number": 1, "image": "***"}]}, {"pages": [{"number": 1, "image": 5}]},
     {"pages": [{"number": 1, "text": "a" * (srv.MAX_PAGES + 1)}]}, {"history": ["hello"]}, {"image": None},
     {"newInk": [[1, 2, 3, True]]}, {"area": [1, 2, 3, float("inf")]}, {"area": [1, 2, 3, float("nan")]}, {"newInk": [[0, 0, 1, 1]] * 101},
 ])
@@ -199,6 +200,22 @@ def test_a_study_guide_needs_no_picture(server):
     pages = [{"name": "Maths", "number": 1, "text": "x = 6"}]
     assert call(server, "/ask", {"mode": "summary", "pages": pages})[0] == 200
     assert server.calls[0][0].pages == [pages[0] | {"kind": "notebook"}]
+
+
+def test_a_clean_copy_gets_pictures_of_the_pages_in_their_order(server):
+    pages = [{"number": 1, "text": "", "image": picture()["image"]}, {"number": 2, "text": "x = 6"},
+             {"number": 3, "text": "", "image": picture(PNG + b"3")["image"]}]
+    assert call(server, "/ask", {"mode": "summary", "pages": pages})[0] == 200
+    content = advisor.message_content(server.calls[0][0])
+    assert [part["type"] for part in content] == ["text", "image", "text", "image", "text"]
+    assert "page 1" in content[0]["text"] and "page 3" in content[2]["text"] and "x = 6" in content[4]["text"]
+    assert base64.b64decode(content[3]["source"]["data"]) == PNG + b"3"
+
+
+def test_a_clean_copy_adds_nothing():
+    text = parts(mode="summary")[1]
+    assert all(word in text for word in ("Add nothing", "wrong attempt", "correct answer", "not a study guide"))
+    assert not any(word in text for word in ("big picture", "Open points", "Can you explain it"))
 
 
 # The answer of Claude

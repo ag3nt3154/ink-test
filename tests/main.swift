@@ -317,6 +317,8 @@ check(page.needsReading, "new ink needs reading")
 page.transcribed = page.written
 page.transcript = "the chain rule"
 check(!page.needsReading && page.words == "the chain rule", "the words of a page")
+check(page.namedWords(handwriting: true) == "Handwriting of the person:\nthe chain rule", "the clean copy knows who wrote the ink")
+check(page.namedWords(handwriting: false) == "", "a picture shows the ink, so its text is not necessary")
 
 // Search
 let shelfText = [

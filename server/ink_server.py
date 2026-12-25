@@ -29,7 +29,7 @@ MAX_PDF = 1024 * 1024 * 1024
 CHUNK = 1024 * 1024
 MAX_TEXT = 20_000 * 4  # The app counts letters, and one letter can have more than one code point.
 MAX_PAGES = 600_000  # The text of other pages, in one request.
-VERSION = 2  # The app needs at least this version.
+VERSION = 3  # The app needs at least this version.
 CODE_FILE = Path.home() / ".ink-server" / "code.txt"
 BACKUP_SETTING = CODE_FILE.with_name("backup.txt")
 WIKI_SETTING = CODE_FILE.with_name("wiki.txt")
@@ -104,6 +104,9 @@ def read_question(request):
     pages = [{"name": read_text(p, "name", 500), "number": int(p["number"]), "text": read_text(p, "text", MAX_PAGES) or "",
               "kind": "textbook" if p.get("kind") == "textbook" else "notebook"}
              for p in read_list(request, "pages", 2000)]
+    for page, sent in zip(pages, read_list(request, "pages", 2000)):
+        if sent.get("image") is not None:
+            page["image"] = read_picture(sent, "image")
     history = [{"role": "user" if h["role"] == "user" else "advisor", "text": read_text(h, "text", MAX_TEXT) or ""}
                for h in read_list(request, "history", 100)]
     if sum(len(p["text"]) for p in pages) > MAX_PAGES:
@@ -131,6 +134,8 @@ def describe(q):
     parts += ["the book"] if q.book else []
     parts += ["selected text"] if q.text else []
     parts += [f"{len(q.pages)} pages of text"] if q.pages else []
+    pictures = sum("image" in p for p in q.pages)
+    parts += [f"{pictures} page pictures"] if pictures else []
     parts += [f"{len(q.history)} messages"] if q.history else []
     new = "" if q.new_ink is None else f", {len(q.new_ink)} places with new ink"
     return " and ".join(parts) + new
