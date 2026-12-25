@@ -85,7 +85,7 @@ jobs:
           cp "$DATA/library.json" "$OUT/"
           test "$(jq -r '.documents[0].pages[0].id' "$DATA/library.json")" = "$OLD"
           test "$(jq '.documents[0].pages[0].notes | length' "$DATA/library.json")" = 2
-          grep -q "continue: 1588 x 2245 picture, 2 notes (demo-sonnet, high effort" "$OUT/server.log"
+          grep -q "ask: 1588 x 2245 picture, 2 notes (demo-sonnet, high effort" "$OUT/server.log"
           ls "$DATA"/ink-*.pkdrawing
           xcrun simctl terminate "$UDID" "$BUNDLE_ID"
           xcrun simctl launch "$UDID" "$BUNDLE_ID" -test-address 127.0.0.1:8765 -test-code ci-code
@@ -141,8 +141,8 @@ jobs:
           for i in $(seq 15); do grep -q "1 places with new ink" "$OUT/server.log" && break; sleep 2; done
           cat "$OUT/server.log"
           grep -q "explain: .* picture and the page.*, 2 notes" "$OUT/server.log"
-          grep -q "continue: .* picture.*, 0 places with new ink" "$OUT/server.log"
-          grep -q "continue: .* picture.*, 1 places with new ink" "$OUT/server.log"
+          grep -q "ask: .* picture.*, 0 places with new ink" "$OUT/server.log"
+          grep -q "ask: .* picture.*, 1 places with new ink" "$OUT/server.log"
 
       - name: Test PDF import, tabs, and the restore of a PDF
         if: ${{ !cancelled() }}

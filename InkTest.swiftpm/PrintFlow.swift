@@ -51,8 +51,16 @@ struct PrintFlow: Equatable {
 
         var (page, next) = (0, row)
         // A part that is higher than a page is divided, because there is no better place.
-        let blocks = blocks.flatMap { Array(repeating: rows.count, count: $0 / rows.count) + [$0 % rows.count] }.filter { $0 > 0 }
+        var parts: [Int] = []
         for block in blocks {
+            var left = block
+            while left > rows.count {
+                parts.append(rows.count)
+                left -= rows.count
+            }
+            if left > 0 { parts.append(left) }
+        }
+        for block in parts {
             if next + block > rows.count { (page, next) = (page + 1, 0) }
             if let last = pieces.last, last.page == page, last.row + last.count == next {
                 pieces[pieces.count - 1].count += block

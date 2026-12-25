@@ -79,6 +79,13 @@ enum PageRenderer {
     }
 
     private static func drawPaper(_ page: PageContent) {
+        drawLines(page)
+        guard page.paper != .blank, let x = RuledPaper.margin(page.size, below: page.sheet?.rect) else { return }
+        PaperView.marginColor.setFill()
+        UIRectFill(CGRect(x: x, y: 0, width: 1.5, height: page.size.height))
+    }
+
+    private static func drawLines(_ page: PageContent) {
         PaperView.lineColor.setFill()
         let lines = RuledPaper.lines(page.size, below: page.sheet?.rect)
         switch page.paper {

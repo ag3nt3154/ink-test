@@ -221,7 +221,8 @@ struct ContentView: View {
             } else {
                 Button("Circle and ask", systemImage: "lasso.and.sparkles") { notebook.pickArea() }
                     .tint(Look.advisor)
-                helpMenu
+                Button("Send the page to AI", systemImage: "sparkles") { notebook.ask(.ask) }
+                    .tint(Look.advisor)
             }
             Button("Conversation", systemImage: notebook.panelOpen ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right") {
                 notebook.panelOpen.toggle()
@@ -229,25 +230,6 @@ struct ContentView: View {
             .tint(Look.advisor)
             moreMenu
         }
-    }
-
-    /// A tap helps with the newest work. Touch and hold shows the other kinds of help.
-    private var helpMenu: some View {
-        Menu {
-            Button("Help me continue", systemImage: "sparkles") { notebook.ask(.continue) }
-            Button("Give me a hint", systemImage: "lightbulb") { notebook.ask(.hint) }
-            Button("Check my work", systemImage: "checkmark.circle") { notebook.ask(.check) }
-            Button("Explain this page", systemImage: "text.magnifyingglass") { notebook.ask(.explain) }
-            Button("Ask me a question", systemImage: "questionmark.bubble") { notebook.ask(.quiz) }
-            Divider()
-            Button("Make a study guide", systemImage: "book.pages") { notebook.makeStudyGuide() }
-            Toggle("Watch while I write", systemImage: "eye", isOn: $notebook.watching)
-        } label: {
-            Label("Help", systemImage: "sparkles")
-        } primaryAction: {
-            notebook.ask(.continue)
-        }
-        .tint(Look.advisor)
     }
 
     private var moreMenu: some View {
@@ -273,6 +255,8 @@ struct ContentView: View {
                 }
             }
             Section {
+                Button("Make a study guide", systemImage: "book.pages") { notebook.makeStudyGuide() }
+                    .disabled(notebook.asking)
                 Button("Export as PDF", systemImage: "square.and.arrow.up") { shared = notebook.exportPDF().map { SharedFile(url: $0) } }
                 Button("Export as text", systemImage: "doc.plaintext") { shared = notebook.exportMarkdown().map { SharedFile(url: $0) } }
             }
@@ -291,7 +275,7 @@ struct ContentView: View {
         Group {
             Button("Next page") { notebook.showPage(notebook.index + 1) }.keyboardShortcut(.downArrow, modifiers: .command)
             Button("Previous page") { notebook.showPage(notebook.index - 1) }.keyboardShortcut(.upArrow, modifiers: .command)
-            Button("Help me continue") { notebook.ask(.continue) }.keyboardShortcut("k", modifiers: .command)
+            Button("Send the page to AI") { notebook.ask(.ask) }.keyboardShortcut("k", modifiers: .command)
             Button("Circle and ask") { notebook.pickArea() }.keyboardShortcut("l", modifiers: .command)
             Button("Conversation") { notebook.panelOpen.toggle() }.keyboardShortcut("j", modifiers: .command)
             Button("Pages and contents") { navigator.toggle() }.keyboardShortcut("b", modifiers: .command)

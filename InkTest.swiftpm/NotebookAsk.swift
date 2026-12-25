@@ -28,10 +28,10 @@ extension Notebook {
         let area = (area ?? page.rect).insetBy(dx: -12, dy: -12).intersection(page.rect).integral
         guard !area.isNull, area.width > 0, area.height > 0 else { return }
         let content = readable(page)
-        // The user can also ask about the text of a PDF, but only new ink can continue.
-        let hasText = mode != .continue && (content.sheet?.rect.intersects(area) == true
+        // The user can also ask about the text of a PDF, a photo or an older answer.
+        let hasText = content.sheet?.rect.intersects(area) == true
             || content.pictures.contains { $0.frame.intersects(area) }
-            || content.notes.contains { $0.printed != nil && $0.frame.intersects(area) })
+            || content.notes.contains { $0.printed != nil && $0.frame.intersects(area) }
         guard hasText || content.ink.strokes.contains(where: { $0.renderBounds.intersects(area) }) else {
             message = "There is no ink here. Write something first."
             return
@@ -44,8 +44,7 @@ extension Notebook {
         var target = page.id
         var window: UUID?
         if page.pdfPage != nil {
-            let titles: [PCClient.Mode: String] = [.explain: "Explanation", .hint: "Hint", .check: "Check", .quiz: "Question"]
-            guard let new = addWindow(on: page.id, area: area, title: titles[mode] ?? "Answer"),
+            guard let new = addWindow(on: page.id, area: area, title: mode == .explain ? "Explanation" : "Answer"),
                   let first = library[document: new]?.pages.first else { return }
             (window, target) = (new, first.id)
         }
@@ -84,7 +83,7 @@ extension Notebook {
                 asking = false
                 askTask = nil
                 // Explain or Ask looks at one area only, so other new ink still waits for Continue.
-                if mode == .continue, problem == nil, !stopped { library[page: page.id]?.answered = sent }
+                if !picked, problem == nil, !stopped { library[page: page.id]?.answered = sent }
                 if let now = library[page: target], !cards.isEmpty {
                     printAnswers(cards.map { card -> (row: Int, title: String?, text: String) in
                         // The user can write or change the page while the PC works, so look at it again.
@@ -197,7 +196,7 @@ extension Notebook {
             // The document beside this one is what the user reads at the same time.
             if let other = neighbor(of: document), other.isPDF { addBook(other.pages[other.index], area: nil, to: &question) }
         }
-        if mode == .continue, let answered = page.answered {
+        if mode == .ask, !picked, let answered = page.answered {
             question.newInk = newInk(content, since: answered, scale: scale)
         }
         return question

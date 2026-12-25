@@ -27,16 +27,18 @@ extension Notebook {
         let strokes = [150.0, 400.0, 1000.0].map(sampleStroke)
         setInk(PKDrawing(strokes: strokes), of: pages[index].id)
         // Immediately, so that the app does not have the list of models yet.
-        ask(.continue)
+        ask(.ask)
     }
 
     private var openInk: PKDrawing { ink(of: pages[index].id) }
 
     private func sampleStroke(top: Double) -> PKStroke {
-        let points = (0..<120).map { i in
-            PKStrokePoint(
-                location: CGPoint(x: 100 + Double(i) * 4, y: top + 30 * sin(Double(i) / 4)),
-                timeOffset: Double(i) / 120, size: CGSize(width: 5, height: 5),
+        let points = (0..<120).map { i -> PKStrokePoint in
+            let n: Double = Double(i)
+            let y: Double = top + 30 * sin(n / 4)
+            return PKStrokePoint(
+                location: CGPoint(x: 100 + n * 4, y: y),
+                timeOffset: n / 120, size: CGSize(width: 5, height: 5),
                 opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2
             )
         }
@@ -84,13 +86,13 @@ extension Notebook {
                 + (view.menuIsOpen ? " menu still open" : "")
             write(Data(result.utf8), to: .documentsDirectory.appending(path: "select-test.txt"))
 
-            // Explain an area, continue with no new ink, then continue with one new line.
+            // Explain an area, send the page with no new ink, then with one new line.
             ask(.explain, area: area)
             await waitForAnswer()
-            ask(.continue)
+            ask(.ask)
             await waitForAnswer()
             setInk(openInk.appending(PKDrawing(strokes: [sampleStroke(top: 1200)])), of: page)
-            ask(.continue)
+            ask(.ask)
             await waitForAnswer()
         }
     }
@@ -269,7 +271,7 @@ extension Notebook {
                 let points = (0..<60).map { i -> PKStrokePoint in
                     let t: Double = Double(i) / 60
                     let seed: Double = Double(word * 7 + line.row * 13)
-                    let x: Double = 60 + Double(word) * 92 + t * 74
+                    let x: Double = 132 + Double(word) * 92 + t * 74
                     let small: Double = 6 * sin(t * 31 + seed)
                     let large: Double = 5 * abs(sin(t * 9 + seed * 2))
                     let y: Double = Double(base) - 7 - small - large
@@ -288,7 +290,7 @@ extension Notebook {
             addNotebook()
             let id = pages[0].id
             setInk(scribble([(1, 6), (2, 4), (4, 7), (12, 5), (13, 6)]), of: id)
-            ask(.ask, on: id, area: CGRect(x: 40, y: 170, width: 700, height: 70))
+            ask(.ask, on: id, area: CGRect(x: 40, y: 170, width: 800, height: 70))
             let waits = live[id]?.first?.isEmpty == true
             while live[id]?.last?.text.count ?? 0 < 420, asking { try? await Task.sleep(for: .milliseconds(100)) }
             let shown = live[id]?.count ?? 0
@@ -351,7 +353,7 @@ extension Notebook {
             swapCompanion()
             try? await Task.sleep(for: .seconds(2))
             guard let page = library[document: notes]?.pages[0].id else { return }
-            ask(.explain, on: page, area: CGRect(x: 40, y: 50, width: 800, height: 70))
+            ask(.explain, on: page, area: CGRect(x: 40, y: 50, width: 860, height: 70))
             await waitForAnswer()
             let found = await find("tangent")
             result("companion \(library.companion == notes), strokes \(ink(of: page).strokes.count), notes \(library[page: page]?.notes.count ?? 0), "

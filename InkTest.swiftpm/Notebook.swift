@@ -175,11 +175,13 @@ final class Notebook: NSObject, ObservableObject {
         }
         view.textActions = { [weak self] page in
             [
-                .init(title: "Copy", icon: "doc.on.doc") { UIPasteboard.general.string = $0.string },
-                .init(title: "Explain", icon: "lightbulb") {
+                .init(title: "Send to AI", icon: "sparkles") {
+                    self?.ask(.ask, on: page, area: $0.bounds, text: $0.string)
+                },
+                .init(title: "Explain", icon: "text.magnifyingglass") {
                     self?.ask(.explain, on: page, area: $0.bounds, text: $0.string)
                 },
-                .init(title: "Discuss", icon: "bubble.left.and.text.bubble.right") { self?.discuss($0.bounds, on: page) },
+                .init(title: "Copy", icon: "doc.on.doc") { UIPasteboard.general.string = $0.string },
                 .init(title: "Notebook", icon: "square.and.pencil") { self?.addWindow(on: page, area: $0.bounds) }
             ]
         }
@@ -808,17 +810,14 @@ final class Notebook: NSObject, ObservableObject {
 
     private func areaActions(_ page: UUID) -> [AreaPicker.Action] {
         var actions: [AreaPicker.Action] = [
-            .init(title: "Ask", icon: "sparkles") { [weak self] in self?.ask(.ask, on: page, area: $0) },
-            .init(title: "Hint", icon: "lightbulb") { [weak self] in self?.ask(.hint, on: page, area: $0) },
+            .init(title: "Send to AI", icon: "sparkles") { [weak self] in self?.ask(.ask, on: page, area: $0) },
             .init(title: "Explain", icon: "text.magnifyingglass") { [weak self] in self?.ask(.explain, on: page, area: $0) },
-            .init(title: "Check", icon: "checkmark.circle") { [weak self] in self?.ask(.check, on: page, area: $0) },
-            .init(title: "Discuss", icon: "bubble.left.and.text.bubble.right") { [weak self] in self?.discuss($0, on: page) },
             .init(title: "Copy", icon: "doc.on.doc") { [weak self] in self?.copy($0, on: page) },
             .init(title: "Cut", icon: "scissors") { [weak self] in self?.cut($0, on: page) },
             .init(title: "Delete", icon: "trash", destructive: true) { [weak self] in self?.erase($0, on: page) }
         ]
         if library[page: page]?.pdfPage != nil {
-            actions.insert(.init(title: "Notebook", icon: "square.and.pencil") { [weak self] in self?.addWindow(on: page, area: $0) }, at: 5)
+            actions.insert(.init(title: "Notebook", icon: "square.and.pencil") { [weak self] in self?.addWindow(on: page, area: $0) }, at: 2)
         }
         return actions
     }

@@ -76,9 +76,9 @@ def test_explain_sends_the_area_and_the_page(server):
 
 
 @pytest.mark.parametrize("new_ink", [None, [], [[1, 2, 3, 4], [5, 6, 7.5, 8]]])
-def test_continue_sends_the_places_of_new_ink(server, new_ink):
-    assert call(server, "/ask", picture() | {"mode": "continue", "newInk": new_ink})[0] == 200
-    assert server.calls[0][0] == question(mode="continue", new_ink=new_ink)
+def test_ask_sends_the_places_of_new_ink(server, new_ink):
+    assert call(server, "/ask", picture() | {"mode": "ask", "newInk": new_ink})[0] == 200
+    assert server.calls[0][0] == question(mode="ask", new_ink=new_ink)
 
 
 @pytest.mark.parametrize("extra", [
@@ -365,7 +365,7 @@ def test_bad_selected_text_is_refused(server, text):
 def test_each_option_has_its_own_instructions():
     texts = {mode: parts(mode=mode)[1] for mode in advisor.MODES}
     assert len(set(texts.values())) == len(advisor.MODES)
-    assert "next step" in texts["continue"] and "<none/>" in texts["watch"]
+    assert "<none/>" in texts["watch"]
     assert all(("<note title=" in text) == (mode in advisor.NOTE_MODES + ("summary",)) for mode, text in texts.items())
 
 
@@ -379,9 +379,16 @@ def test_context_is_material_and_cannot_close_its_tag():
     assert text.endswith("Why?")
 
 
-def test_continue_tells_which_ink_is_new():
-    assert "[5, 6, 7, 8]" in parts(mode="continue", new_ink=[[5, 6, 7, 8]])[1]
-    nothing, first = parts(mode="continue", new_ink=[])[1], parts(mode="continue", new_ink=None)[1]
+def test_the_person_has_only_two_ways_to_ask():
+    assert set(advisor.NOTE_MODES) == {"ask", "explain"}
+    text = parts(mode="ask")[1]
+    # Claude finds out what the person wants.
+    assert all(word in text for word in ("request", "not finished", "finished", "hint", "quiz", "check"))
+
+
+def test_ask_tells_which_ink_is_new():
+    assert "[5, 6, 7, 8]" in parts(mode="ask", new_ink=[[5, 6, 7, 8]])[1]
+    nothing, first = parts(mode="ask", new_ink=[])[1], parts(mode="ask", new_ink=None)[1]
     assert "no new ink" in nothing and "no new ink" not in first
 
 

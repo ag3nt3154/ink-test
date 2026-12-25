@@ -21,7 +21,8 @@ and the textbook, and guides more than it solves.
    the app. One engine for the page, the panel, the PDF and the picture for Claude.
 3. **Watch.** After a pause in the writing, the advisor looks at the new ink. It is silent, or it puts a
    small green mark in the margin. A tap opens the mark. Nothing on the page moves.
-4. **More ways to ask:** Hint, Check, Quiz (one question at a time, no marks), Study guide.
+4. **Two ways to ask:** Send to AI (Claude finds out what the user wants, also a hint, a check or a quiz)
+   and Explain. The study guide is in the More menu.
 5. **Conversation panel** at the side. The page becomes narrower, so the panel covers no text. An
    answer can be put on the page.
 6. **Context:** page text of the textbook, its contents list, the best pages for the question, the text of

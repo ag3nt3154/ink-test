@@ -42,7 +42,7 @@ struct PCClient {
     }
 
     enum Mode: String, Encodable {
-        case ask, explain, hint, check, quiz, `continue`, watch, chat, summary, transcribe
+        case ask, explain, watch, chat, summary, transcribe
     }
 
     struct Text: Encodable, Equatable {

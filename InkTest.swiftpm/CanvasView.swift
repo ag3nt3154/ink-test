@@ -4,6 +4,7 @@ import SwiftUI
 /// White paper with lines or a PDF page. It is below the ink and is not part of the drawing.
 final class PaperView: UIView {
     static let lineColor = UIColor(red: 0.78, green: 0.85, blue: 0.93, alpha: 1)
+    static let marginColor = UIColor(red: 0.93, green: 0.66, blue: 0.68, alpha: 1)
 
     private var lines: [CALayer] = []
     private var picture: PDFPicture?
@@ -39,6 +40,9 @@ final class PaperView: UIView {
             let columns = RuledPaper.columns(bounds.size)
             if paper == .grid { for x in columns { _ = add(CGRect(x: x, y: top, width: 1, height: bottom - top)) } }
             if paper == .dots { layer.addSublayer(dots(rows, columns)) }
+        }
+        if paper != .blank, let x = RuledPaper.margin(bounds.size, below: sheet?.rect) {
+            add(CGRect(x: x, y: 0, width: 1.5, height: bounds.height)).backgroundColor = Self.marginColor.cgColor
         }
         if let sheet {
             let new = PDFPicture(sheet: sheet)

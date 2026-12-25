@@ -3,12 +3,12 @@ import PencilKit
 /// Prints the answers on the lines of a notebook page, below the question.
 extension Notebook {
     /// The space at the left of an answer.
-    static func left(_ size: CGSize) -> Double { size.width < PageGeometry.size.width ? 10 : 40 }
+    static func left(_ size: CGSize) -> Double { Double(RuledPaper.textStart(size)) }
 
     /// The width that an answer has on a page of this size.
     static func answerWidth(_ size: CGSize) -> Double {
         let start = Self.left(size)
-        return Double(size.width) - start - (start < 40 ? 10 : 40)
+        return Double(size.width) - start - (RuledPaper.margin(size) == nil ? 10 : 40)
     }
 
     /// The place of an answer: the next line below its question.

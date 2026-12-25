@@ -355,6 +355,11 @@ for size in [CGSize(width: 320, height: 400), CGSize(width: 700, height: 500)] {
 }
 check(RuledPaper.columns().first ?? -1 >= 0 && RuledPaper.columns().last ?? 9999 <= 1024 && RuledPaper.columns().count == 36, "squares on the paper")
 
+// The margin
+check(RuledPaper.margin().map { x in RuledPaper.columns().contains { abs($0 - x) < 0.01 } } == true, "the margin is on a line of the squares")
+check(RuledPaper.margin(PageGeometry.smallSize) == nil && RuledPaper.margin(below: CGRect(x: 0, y: 0, width: 1024, height: 700)) == nil, "no margin on a small page and on a PDF page")
+check(RuledPaper.textStart() > RuledPaper.margin() ?? 9999 && RuledPaper.textStart(PageGeometry.smallSize) == 10, "an answer starts at the right of the margin")
+
 // Code
 func codeParts(_ line: String, _ most: Int) -> [String] { CodeLook.parts(line, most: most).map { (line as NSString).substring(with: $0) } }
 check(codeParts("while a:  # the range", 16) == ["while a:  # the ", "range"], "code breaks between words")

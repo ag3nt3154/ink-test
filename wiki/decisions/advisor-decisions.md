@@ -59,3 +59,15 @@ undo each of them. The design is in [the advisor](../design/advisor.md).
 | A two-finger tap does not count in the first second after a stroke starts | A resting hand can look like a tap |
 | A formula that is much too wide gets more lines | Letters below 75 % of the size are difficult to read |
 | The small notebooks become dots when a second document opens | Both documents need the space |
+
+## Decisions after the first iPad test (2026-12-25)
+
+| Decision | Reason |
+| --- | --- |
+| Only two AI options: **Send to AI** and **Explain** | The user found that Ask, Hint, Explain, Check, Discuss, Continue and Quiz were too many |
+| Claude finds out what the user wants, in a fixed order: a written request, an answer to its question, a mistake, unfinished work, correct work, a note | The user can write "hint?" or "quiz me", or nothing. Real tests with seven sample pages gave the correct kind of help each time |
+| The stars are a plain button that sends the page. The study guide is in the More menu | A menu behind a button adds options again. The study guide works on the full document and is not a question |
+| The conversation stays in its panel, on an answer and on a mark, but not in the circle menu | It is a follow-up and not a way to ask |
+| A red margin line 24 mm from the left on full notebook pages, and answers start at its right | The user asked for it. The place is on a line of the squares |
+| No margin on blank paper, small windows and PDF pages | They need their width, and a PDF has its own margin |
+| Old ink and old answers do not move for the margin | Writing must stay where the user put it |

@@ -78,7 +78,7 @@ private struct NotebookWindow: View {
             if notebook.asking {
                 button("Stop", "stop.circle", Look.advisor) { notebook.stopAsking() }
             } else {
-                button("Help me continue", "sparkles", Look.advisor) { notebook.ask(.continue, on: document.pages[document.index].id) }
+                button("Send the page to AI", "sparkles", Look.advisor) { notebook.ask(.ask, on: document.pages[document.index].id) }
             }
             button("New page", "plus") { notebook.addPage(toWindow: document.id) }
             Menu {

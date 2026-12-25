@@ -106,8 +106,8 @@ struct WelcomeView: View {
                         .font(.title3)
                         .foregroundStyle(.secondary)
                 }
-                row("lasso.and.sparkles", "Circle and ask", "Draw a circle around a question, a step or a paragraph. The answer appears below it, on the lines.")
-                row("sparkles", "Continue", "Are you stuck? Tap the stars. The advisor looks at your newest work and helps with the next step.")
+                row("lasso.and.sparkles", "Circle and ask", "Draw a circle around your work or a paragraph. Send it to the AI, or let it explain. The answer appears below it, on the lines.")
+                row("sparkles", "Send the page", "Tap the stars. The advisor sees what you need: an answer, a check of your work, or a hint. You can also write what you want.")
                 row("bubble.left.and.text.bubble.right", "Discuss", "Open the conversation at the side, and talk about the page in front of you.")
 
                 VStack(alignment: .leading, spacing: 12) {

@@ -29,6 +29,15 @@ enum RuledPaper {
         return Array(stride(from: first * spacing, through: size.height - spacing, by: spacing))
     }
 
+    /// The line at the left of a full notebook page, 24 mm from the edge and on a line of the squares.
+    /// A small page and a PDF page need all of their width.
+    static func margin(_ size: CGSize = PageGeometry.size, below pdf: CGRect? = nil) -> CGFloat? {
+        size.width < PageGeometry.size.width || pdf != nil ? nil : 4 * spacing
+    }
+
+    /// Where an answer starts: at the right of the margin.
+    static func textStart(_ size: CGSize = PageGeometry.size) -> CGFloat { margin(size).map { $0 + 8 } ?? 10 }
+
     /// The lines from the top to the bottom on paper with squares.
     static func columns(_ size: CGSize = PageGeometry.size) -> [CGFloat] {
         // The same space at the left and at the right.
