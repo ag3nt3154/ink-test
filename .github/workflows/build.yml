@@ -39,7 +39,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0-simulator \
-            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" $(ls *.swift | grep -v Package.swift)
+            -Xfrontend -warn-long-expression-type-checking=60 \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" $(ls *.swift | grep -v Package.swift) \
+            > "$RUNNER_TEMP/types.txt" 2>&1 || { cat "$RUNNER_TEMP/types.txt"; exit 1; }
+          # The compiler on the iPad is slower and stops at a long expression that a Mac accepts.
+          grep -o '[A-Za-z]*\.swift:[0-9:]* warning: expression took.*' "$RUNNER_TEMP/types.txt" | sort -u | tee "$RUNNER_TEMP/slow.txt"
+          ! grep -qE 'took ([2-9][0-9]{2}|[0-9]{4,})ms' "$RUNNER_TEMP/slow.txt"
 
       # Free Macs are rare, so compile the app also after a failed test and show all errors.
       - name: Prepare
