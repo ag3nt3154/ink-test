@@ -50,6 +50,26 @@ def call(httpd, path, body=None, code="good-code"):
         return e.code, json.load(e)
 
 
+def test_a_second_server_on_the_same_port_is_refused(server, monkeypatch, capsys):
+    port = server.server_address[1]
+    with pytest.raises(OSError):
+        srv.make_server("127.0.0.1", port, "good-code", None)
+    monkeypatch.setattr("sys.argv", ["ink_server.py", "--demo", "--code", "x", "--host", "127.0.0.1", "--port", str(port)])
+    with pytest.raises(SystemExit) as stop:
+        srv.main()
+    assert stop.value.code == 1 and "already" in capsys.readouterr().out
+
+
+def test_the_log_file_starts_again_when_it_is_large(tmp_path):
+    path = tmp_path / "new" / "server.log"
+    with srv.open_log(path) as log:
+        print("first", file=log)
+        assert path.read_text("utf-8") == "first\n"  # Each line is there at once.
+    with srv.open_log(path, limit=3) as log:
+        print("second", file=log)
+    assert path.read_text("utf-8") == "second\n" and path.with_suffix(".old.log").read_text("utf-8") == "first\n"
+
+
 def picture(raw=PNG):
     return {"image": base64.b64encode(raw).decode()}
 

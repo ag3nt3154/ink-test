@@ -15,6 +15,7 @@ import secrets
 import shutil
 import socket
 import struct
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +34,7 @@ VERSION = 3  # The app needs at least this version.
 CODE_FILE = Path.home() / ".ink-server" / "code.txt"
 BACKUP_SETTING = CODE_FILE.with_name("backup.txt")
 WIKI_SETTING = CODE_FILE.with_name("wiki.txt")
+LOG_FILE = CODE_FILE.with_name("server.log")
 CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # No letters that look the same.
 
 # The short names always select the newest version that this Claude Code knows.
@@ -385,9 +387,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # On Windows, this option lets two servers use the same port, and a request goes to only one of them.
+    allow_reuse_address = os.name != "nt"
+
+
 def make_server(host, port, code, ai, options=None, backup=None, wiki=None):
-    httpd = ThreadingHTTPServer((host, port), Handler)
-    httpd.daemon_threads = True
+    httpd = Server((host, port), Handler)
     httpd.options, httpd.backup, httpd.wiki = options or make_options(), backup, wiki
     httpd.code, httpd.ai = code, ai
     # An answer that the user waits for never waits for work in the background.
@@ -415,6 +422,13 @@ def saved_folder(path, setting):
     return Path(setting.read_text("utf-8").strip()) if setting.exists() else None
 
 
+def open_log(path, limit=1_000_000):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size > limit:
+        path.replace(path.with_suffix(".old.log"))
+    return open(path, "a", encoding="utf-8", errors="replace", buffering=1)
+
+
 def local_address():
     # This sends no data. It only asks the system which network address it would use.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -435,14 +449,22 @@ def main():
     p.add_argument("--demo", action="store_true", help="return sample notes and do not use Claude Code")
     p.add_argument("--backup", help="folder for copies of the pages (the server remembers it)")
     p.add_argument("--wiki", help="folder of the vault for the clean notebooks (the server remembers it)")
+    p.add_argument("--log", action="store_true", help=f"write the messages to {LOG_FILE.name} beside the pairing code")
     args = p.parse_args()
     code = args.code or load_code()
     ai = demo_ai if args.demo else ClaudeCode()
     if args.wiki and not (Path(args.wiki) / "wiki" / "knowledge").is_dir():
         p.error("this vault has no folder wiki/knowledge")
     folder, vault = saved_folder(args.backup, BACKUP_SETTING), saved_folder(args.wiki, WIKI_SETTING)
-    httpd = make_server(args.host, args.port, code, ai, make_options(args.model, args.effort),
-                        Backup(folder) if folder else None, Wiki(vault) if vault else None)
+    try:
+        httpd = make_server(args.host, args.port, code, ai, make_options(args.model, args.effort),
+                            Backup(folder) if folder else None, Wiki(vault) if vault else None)
+    except OSError as e:
+        print(f"Port {args.port} is not free. Probably an ink server runs already. ({e})")
+        sys.exit(1)
+    if args.log:  # Only after the port is free, because the other server also writes there.
+        sys.stdout = sys.stderr = open_log(LOG_FILE)
+        print(f"\n{time.strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"Ink server is ready{' in DEMO mode' if args.demo else ''}. Type this into the iPad app:")
     print(f"  Address:      {local_address()}:{args.port}")
     print(f"  Pairing code: {code}")

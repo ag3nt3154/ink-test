@@ -1,7 +1,7 @@
 ---
 title: Use the notebook outside the home network
-description: Tailscale between the iPad and the PC works. The automatic start of the ink server is later work
-tags: [ipad, server, network, tailscale, autostart, firewall, app-transport-security]
+description: Tailscale between the iPad and the PC and the automatic start of the ink server
+tags: [ipad, server, network, tailscale, autostart, firewall, app-transport-security, task-scheduler, conhost]
 updated: 2026-12-25
 ---
 
@@ -19,9 +19,17 @@ and does not sleep.
      since bundle version 13. The full `.ts.net` name stays blocked.
    - Windows sets the Tailscale network as Private. The Python firewall rules can be only for Public
      networks, so the PC needs an inbound rule for TCP 8765 from `100.64.0.0/10`.
-   - Tailscale starts with Windows. The ink server does not.
-2. **Start the ink server automatically** when the user signs in to Windows. After a restart, it
-   starts only when the user signs in again.
+   - Tailscale starts with Windows.
+2. **The ink server starts at the sign-in to Windows: built on 2026-12-25.** `server/autostart.ps1` creates
+   the task "Ink server" for the user, without administrator rights. After a restart of the PC, the
+   server starts only when the user signs in.
+   - A second trigger tries again each 5 minutes. The server refuses to start two times on one port. On
+     Windows, `allow_reuse_address` must be off for this, because it permits two servers on one port.
+   - `conhost --headless` hides the window. `pythonw.exe` is not used: the firewall rules are for
+     `python.exe`, and Claude Code can open a window of its own.
+   - The end of the task leaves Python running, so use `autostart.ps1 -Restart` and `-Remove`.
+   - `--log` writes the messages to `~/.ink-server/server.log`. This file has the pairing code.
+   - The task does not keep the PC awake.
 3. **Test on a phone hotspot:** Ask, Explain and the backup.
 
 See [the notebook design](../design/ai-notebook.md).
