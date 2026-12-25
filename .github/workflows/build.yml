@@ -51,7 +51,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           xcodebuild -version
-          find "$(xcode-select -p)" -path '*AppleProductTypes*' -name '*.swiftinterface' | head -1 | xargs grep -n -A14 -E 'struct (AppTransportSecurityConfiguration|ExceptionDomain)|ExceptionDomain' | head -120 || true
           mkdir -p "$RUNNER_TEMP/out"
           UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPad"))][0].udid')
           test "$UDID" != "null"

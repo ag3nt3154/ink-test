@@ -14,7 +14,7 @@ let package = Package(
             targets: ["AppModule"],
             bundleIdentifier: "com.example.inktest",
             displayVersion: "1.0",
-            bundleVersion: "12",
+            bundleVersion: "13",
             appIcon: .asset("AppIcon"),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [
@@ -33,7 +33,13 @@ let package = Package(
                     bonjourServiceTypes: []
                 ),
                 .appTransportSecurity(
-                    configuration: .init(allowsLocalNetworking: true)
+                    configuration: .init(
+                        allowsLocalNetworking: true,
+                        // Tailscale addresses are not local for iOS. Tailscale encrypts the data.
+                        exceptionDomains: [
+                            .init(domainName: "100.64.0.0/10", exceptionAllowsInsecureHTTPLoads: true)
+                        ]
+                    )
                 )
             ]
         )
